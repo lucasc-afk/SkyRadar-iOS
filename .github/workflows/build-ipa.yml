@@ -1,0 +1,75 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build SkyRadar Unsigned IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Latest Xcode
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned Release App (iphoneos)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SkyRadar.xcodeproj \
+            -scheme SkyRadar \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify Widget Extension & Package Unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/SkyRadar.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: SkyRadar.app not found at $APP_PATH"
+            exit 1
+          fi
+
+          WIDGET_PATH="$APP_PATH/PlugIns/SkyRadarWidgets.appex"
+          if [ ! -d "$WIDGET_PATH" ]; then
+            echo "ERROR: SkyRadarWidgets.appex not found in $APP_PATH/PlugIns/"
+            ls -la "$APP_PATH"
+            exit 1
+          fi
+
+          echo "Verified embedded Widget Extension: $WIDGET_PATH"
+          ls -la "$APP_PATH/PlugIns"
+
+          rm -rf build/Payload SkyRadar-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/SkyRadar.app
+          cd build
+          zip -qry ../SkyRadar-unsigned.ipa Payload
+          cd ..
+          ls -lh SkyRadar-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyRadar-unsigned-ipa
+          path: SkyRadar-unsigned.ipa
+          retention-days: 30
