@@ -123,7 +123,7 @@ struct SettingsSheetView: View {
                                         .background(settings.backgroundKeepAliveEnabled ? FR24Theme.amberBg : FR24Theme.greenBg)
                                         .clipShape(Capsule())
                                 }
-                                Text("開啟後在釘選航班時，將使用低精度背景定位保持連線，持續於背景抓取即時高度與速度推播至鎖定畫面與動態島。")
+                                Text("開啟並將 iPhone 定位權限設為「永遠」後，鎖定畫面會每 15～30 秒持續抓取最新真實高度與速度（即使手機放桌上不動也會更新），飛機落地後自動切換 Landed 並結束 Live Activity。")
                                     .font(.system(size: 10.5))
                                     .foregroundColor(FR24Theme.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -137,7 +137,7 @@ struct SettingsSheetView: View {
                             Image(systemName: "info.circle.fill")
                                 .font(.system(size: 11))
                                 .foregroundColor(FR24Theme.brandSky)
-                            Text("關閉時仍會透過原生進度條、剩餘倒數與 iOS 背景排程自動更新，切回 App 前景時立即同步。")
+                            Text("免費側載無 APNs 推播，若關閉此開關，鎖定畫面只會持續推進進度條與倒數，高度／速度需切回前景才會刷新。")
                                 .font(.system(size: 10.5))
                                 .foregroundColor(FR24Theme.textSecondary)
                         }

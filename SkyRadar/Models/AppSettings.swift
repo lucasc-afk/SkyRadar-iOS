@@ -91,16 +91,16 @@ enum MapMarkerStyleOption: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .silhouette: return "飛機剪影圖示"
-        case .airlineLogo: return "航空公司 Logo"
-        case .fullLabel: return "Logo + 航班號 + 高度"
+        case .silhouette: return "純飛機剪影"
+        case .airlineLogo: return "飛機 + 航空公司 Logo (FR24)"
+        case .fullLabel: return "飛機 + Logo + 航班 + 高度"
         }
     }
 
     var shortName: String {
         switch self {
         case .silhouette: return "剪影"
-        case .airlineLogo: return "Logo"
+        case .airlineLogo: return "機+Logo"
         case .fullLabel: return "完整標籤"
         }
     }

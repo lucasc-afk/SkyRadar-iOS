@@ -9,6 +9,7 @@ struct FlightBottomSheetView: View {
     let isPinnedLive: Bool
     let isFavorite: Bool
     let isAlertEnabled: Bool
+    let backgroundKeepAliveEnabled: Bool
     let followSelected: Bool
 
     let onTogglePinLive: () -> Void
@@ -25,8 +26,8 @@ struct FlightBottomSheetView: View {
     private var dest: AirportEndpoint? { details?.route?.destination }
     private var originIata: String { origin?.iata ?? aircraft.fr24Origin ?? "---" }
     private var destIata: String { dest?.iata ?? aircraft.fr24Dest ?? "---" }
-    private var originCityName: String { AirportLookup.cityName(for: originIata, fallback: origin?.city ?? origin?.name) }
-    private var destCityName: String { AirportLookup.cityName(for: destIata, fallback: dest?.city ?? dest?.name) }
+    private var originCityName: String { AirportLookup.cityAndCountry(for: originIata, fallbackCity: origin?.city ?? origin?.name, compact: false) }
+    private var destCityName: String { AirportLookup.cityAndCountry(for: destIata, fallbackCity: dest?.city ?? dest?.name, compact: false) }
     private var hasRoute: Bool { originIata != "---" || destIata != "---" }
 
     private var airlineName: String {
@@ -195,6 +196,23 @@ struct FlightBottomSheetView: View {
                             .background(isAlertEnabled ? Color(hex: 0x0D9488) : FR24Theme.skyBg)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
+                    }
+
+                    if isPinnedLive && !backgroundKeepAliveEnabled {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bolt.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(FR24Theme.amberText)
+                            Text("提示：若希望鎖定畫面每 15～30 秒自動更新高度與速度，請至「設定」開啟「背景持續更新」。")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(FR24Theme.amberText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(FR24Theme.amberBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
 
                     if expanded {
@@ -397,10 +415,10 @@ struct FlightBottomSheetView: View {
                 HStack(alignment: .top, spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(originCityName)
-                            .font(.system(size: 12.5, weight: .heavy))
+                            .font(.system(size: 11.5, weight: .heavy))
                             .foregroundColor(FR24Theme.brandBlue)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.72)
                         Text(originIata)
                             .font(.system(size: 22, weight: .black, design: .monospaced))
                             .foregroundColor(FR24Theme.textPrimary)
@@ -436,10 +454,10 @@ struct FlightBottomSheetView: View {
 
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(destCityName)
-                            .font(.system(size: 12.5, weight: .heavy))
+                            .font(.system(size: 11.5, weight: .heavy))
                             .foregroundColor(FR24Theme.brandBlue)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.72)
                         Text(destIata)
                             .font(.system(size: 22, weight: .black, design: .monospaced))
                             .foregroundColor(FR24Theme.textPrimary)

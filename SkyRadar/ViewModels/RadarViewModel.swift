@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import CoreLocation
 import SwiftUI
+import UIKit
 
 struct MapCameraRequest: Equatable {
     let lat: Double
@@ -200,18 +201,19 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     /// Optional low-accuracy background location keep-alive — ONLY active when user explicitly enables
-    /// the Settings toggle AND a flight is currently pinned to Live Activity. Default OFF.
+    /// the Settings toggle AND a flight is currently pinned to Live Activity.
+    /// Uses distanceFilter = kCLDistanceFilterNone so iOS continues delivering callbacks every ~15-20s
+    /// even when the user's iPhone is sitting stationary on a desk.
     func updateBackgroundKeepAliveState() {
         let shouldRun = settings.backgroundKeepAliveEnabled && (liveActivity.pinnedHex != nil)
         if shouldRun && !isBackgroundKeepAliveActive {
             let status = locationManager.authorizationStatus
-            if status == .notDetermined {
-                locationManager.requestAlwaysAuthorization()
-            } else if status == .authorizedWhenInUse {
+            if status == .notDetermined || status == .authorizedWhenInUse {
                 locationManager.requestAlwaysAuthorization()
             }
-            locationManager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-            locationManager.distanceFilter = 500
+            locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            locationManager.distanceFilter = kCLDistanceFilterNone
+            locationManager.activityType = .other
             locationManager.pausesLocationUpdatesAutomatically = false
             locationManager.allowsBackgroundLocationUpdates = true
             locationManager.startUpdatingLocation()
@@ -267,13 +269,19 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     func syncPinnedLiveActivity() async {
-        guard let pinnedHex = liveActivity.pinnedHex else { return }
+        guard let pinnedHex = liveActivity.pinnedHex else {
+            updateBackgroundKeepAliveState()
+            return
+        }
         if let inFeed = aircraftList.first(where: { $0.hex == pinnedHex }) {
             liveActivity.syncIfPinned(
                 aircraft: inFeed,
                 details: detailsCache[pinnedHex],
                 units: settings.snapshot
             )
+            if liveActivity.pinnedHex == nil {
+                updateBackgroundKeepAliveState()
+            }
         } else if let fetched = await AviationAPIService.shared.fetchAircraftByHex(pinnedHex) {
             appendTrails([fetched])
             liveActivity.syncIfPinned(
@@ -281,6 +289,15 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
                 details: detailsCache[pinnedHex],
                 units: settings.snapshot
             )
+            if liveActivity.pinnedHex == nil {
+                updateBackgroundKeepAliveState()
+            }
+        } else {
+            // Aircraft disappeared from live ADS-B (likely landed & transponder off) — check auto-land/end
+            liveActivity.handlePinnedAircraftMissing(units: settings.snapshot)
+            if liveActivity.pinnedHex == nil {
+                updateBackgroundKeepAliveState()
+            }
         }
     }
 
@@ -518,12 +535,16 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
                 )
             }
             // If optional background keep-alive is enabled and a flight is pinned,
-            // refresh real ADS-B telemetry and push to Live Activity (throttled every 15s).
+            // refresh real ADS-B telemetry and push to Live Activity every ~18s (wrapped in BG task so iOS never suspends the fetch).
             if self.settings.backgroundKeepAliveEnabled,
                self.liveActivity.pinnedHex != nil,
-               Date().timeIntervalSince(self.lastBgLocationSyncAt) >= 15 {
+               Date().timeIntervalSince(self.lastBgLocationSyncAt) >= 18 {
                 self.lastBgLocationSyncAt = Date()
+                let bgId = UIApplication.shared.beginBackgroundTask(withName: "SkyRadarLiveActivitySync")
                 await self.syncPinnedLiveActivity()
+                if bgId != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgId)
+                }
             }
         }
     }

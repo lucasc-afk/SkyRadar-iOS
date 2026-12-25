@@ -235,6 +235,7 @@ struct ContentView: View {
                         isPinnedLive: liveActivity.isPinned(ac.hex),
                         isFavorite: vm.isSelectedFavorite,
                         isAlertEnabled: notifications.hasAlert(for: ac.hex),
+                        backgroundKeepAliveEnabled: settings.backgroundKeepAliveEnabled,
                         followSelected: vm.followSelected,
                         onTogglePinLive: { vm.toggleLiveActivityForSelected() },
                         onToggleFavorite: { vm.toggleFavoriteForSelected() },

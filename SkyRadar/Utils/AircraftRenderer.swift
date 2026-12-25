@@ -1,158 +1,142 @@
 import UIKit
 
-/// Thread-safe cache for real airline logos (pics.avs.io) with crisp color-coded monogram fallback.
+/// Thread-safe cache for real transparent horizontal airline logos (Aviasales 100x40 + FlightAware 90p ICAO fallback).
+/// Preserves original aspect ratio and fans out downloads to ALL concurrent aircraft views sharing the same airline.
 final class AirlineLogoCache {
     static let shared = AirlineLogoCache()
 
     private let imageCache = NSCache<NSString, UIImage>()
-    private let monogramCache = NSCache<NSString, UIImage>()
-    private var failedCodes = Set<String>()
-    private var inFlight = Set<String>()
+    private var failedKeys = Set<String>()
+    private var pendingCallbacks: [String: [(UIImage?) -> Void]] = [:]
     private let lock = NSLock()
 
     private init() {
-        imageCache.countLimit = 220
-        monogramCache.countLimit = 220
+        imageCache.countLimit = 260
     }
 
-    func airlineCode(for aircraft: Aircraft) -> String {
-        if let iata = aircraft.fr24Iata, iata.count >= 2 {
-            let prefix = String(iata.prefix(2)).uppercased()
-            if prefix.allSatisfy({ $0.isLetter || $0.isNumber }) {
-                return prefix
+    struct AirlineIdentifiers {
+        let iata: String?
+        let icao: String?
+        var cacheKey: String? {
+            if let i = iata, !i.isEmpty { return "IATA:\(i)" }
+            if let c = icao, !c.isEmpty { return "ICAO:\(c)" }
+            return nil
+        }
+    }
+
+    func identifiers(for aircraft: Aircraft) -> AirlineIdentifiers {
+        var iata: String? = nil
+        if let fIata = aircraft.fr24Iata, fIata.count >= 2 {
+            let p2 = String(fIata.prefix(2)).uppercased()
+            if p2.allSatisfy({ $0.isLetter || $0.isNumber }) {
+                iata = p2
             }
         }
-        if let mapped = GeoUtils.callsignToAirlineIata(aircraft.cleanCallsign) {
-            return mapped
-        }
         let cs = aircraft.cleanCallsign
-        if cs.count >= 2 {
-            return String(cs.prefix(2))
+        if iata == nil {
+            iata = GeoUtils.callsignToAirlineIata(cs)
         }
-        return "✈"
+        var icao: String? = nil
+        if cs.count >= 4 {
+            let p3 = String(cs.prefix(3))
+            let rest = cs.dropFirst(3)
+            if p3.allSatisfy({ $0.isLetter }) && rest.first?.isNumber == true {
+                icao = p3
+            }
+        }
+        return AirlineIdentifiers(iata: iata, icao: icao)
     }
 
-    func cachedLogo(for code: String) -> UIImage? {
-        let key = code.uppercased() as NSString
-        return imageCache.object(forKey: key)
+    func cachedLogo(for aircraft: Aircraft) -> UIImage? {
+        let ids = identifiers(for: aircraft)
+        guard let key = ids.cacheKey else { return nil }
+        return imageCache.object(forKey: key as NSString)
     }
 
-    func fetchLogoIfNeeded(for code: String, completion: @escaping (UIImage?) -> Void) {
-        let upper = code.uppercased()
-        guard upper.count == 2, upper.allSatisfy({ $0.isLetter || $0.isNumber }) else {
+    func fetchLogoIfNeeded(for aircraft: Aircraft, completion: @escaping (UIImage?) -> Void) {
+        let ids = identifiers(for: aircraft)
+        guard let key = ids.cacheKey else {
             completion(nil)
             return
         }
-        if let cached = imageCache.object(forKey: upper as NSString) {
+
+        if let cached = imageCache.object(forKey: key as NSString) {
             completion(cached)
             return
         }
 
         lock.lock()
-        if failedCodes.contains(upper) || inFlight.contains(upper) {
+        if failedKeys.contains(key) {
+            lock.unlock()
+            completion(nil)
+            return
+        }
+        if pendingCallbacks[key] != nil {
+            pendingCallbacks[key]?.append(completion)
             lock.unlock()
             return
         }
-        inFlight.insert(upper)
+        pendingCallbacks[key] = [completion]
         lock.unlock()
 
-        guard let url = URL(string: "https://pics.avs.io/64/64/\(upper).png") else { return }
-        var req = URLRequest(url: url)
+        // Build candidate real transparent logo URLs:
+        // 1. Aviasales 100x40 transparent horizontal wordmark/logo by IATA
+        // 2. FlightAware 90p transparent horizontal logo by ICAO (covers regional & cargo carriers!)
+        var candidates: [URL] = []
+        if let iata = ids.iata, let u1 = URL(string: "https://pics.avs.io/100/40/\(iata).png") {
+            candidates.append(u1)
+        }
+        if let icao = ids.icao, let u2 = URL(string: "https://www.flightaware.com/images/airline_logos/90p/\(icao).png") {
+            candidates.append(u2)
+        }
+
+        fetchSequential(urls: candidates, index: 0, cacheKey: key)
+    }
+
+    private func fetchSequential(urls: [URL], index: Int, cacheKey: String) {
+        guard index < urls.count else {
+            finish(cacheKey: cacheKey, image: nil)
+            return
+        }
+        var req = URLRequest(url: urls[index])
         req.timeoutInterval = 7
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+
         URLSession.shared.dataTask(with: req) { [weak self] data, response, _ in
             guard let self else { return }
             let http = response as? HTTPURLResponse
-            let img: UIImage? = (http?.statusCode == 200 && data != nil) ? UIImage(data: data!) : nil
-
-            self.lock.lock()
-            self.inFlight.remove(upper)
-            if let img {
-                self.imageCache.setObject(img, forKey: upper as NSString)
+            if http?.statusCode == 200,
+               let data,
+               data.count > 200,
+               let img = UIImage(data: data),
+               img.size.width >= 10,
+               img.size.height >= 10 {
+                self.finish(cacheKey: cacheKey, image: img)
             } else {
-                self.failedCodes.insert(upper)
-            }
-            self.lock.unlock()
-
-            if let img {
-                DispatchQueue.main.async {
-                    completion(img)
-                }
+                self.fetchSequential(urls: urls, index: index + 1, cacheKey: cacheKey)
             }
         }.resume()
     }
 
-    func monogramImage(for code: String, isMilitary: Bool, isEmergency: Bool, size: CGFloat = 24) -> UIImage {
-        let upper = code.uppercased()
-        let cacheKey = "\(upper)-\(isMilitary)-\(isEmergency)-\(Int(size))" as NSString
-        if let cached = monogramCache.object(forKey: cacheKey) {
-            return cached
-        }
-
-        let bg: UIColor
-        if isEmergency {
-            bg = UIColor(red: 220/255, green: 38/255, blue: 38/255, alpha: 1)
-        } else if isMilitary {
-            bg = UIColor(red: 2/255, green: 132/255, blue: 199/255, alpha: 1)
+    private func finish(cacheKey: String, image: UIImage?) {
+        lock.lock()
+        let callbacks = pendingCallbacks.removeValue(forKey: cacheKey) ?? []
+        if let image {
+            imageCache.setObject(image, forKey: cacheKey as NSString)
         } else {
-            bg = brandColor(for: upper)
+            failedKeys.insert(cacheKey)
         }
+        lock.unlock()
 
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
-        let img = renderer.image { _ in
-            let rect = CGRect(x: 0, y: 0, width: size, height: size)
-            let path = UIBezierPath(roundedRect: rect, cornerRadius: size * 0.28)
-            bg.setFill()
-            path.fill()
-
-            let text = String(upper.prefix(2))
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: size * 0.44, weight: .heavy),
-                .foregroundColor: UIColor.white
-            ]
-            let textSize = (text as NSString).size(withAttributes: attrs)
-            let drawRect = CGRect(
-                x: (size - textSize.width) / 2,
-                y: (size - textSize.height) / 2,
-                width: textSize.width,
-                height: textSize.height
-            )
-            (text as NSString).draw(in: drawRect, withAttributes: attrs)
-        }
-        monogramCache.setObject(img, forKey: cacheKey)
-        return img
-    }
-
-    private func brandColor(for code: String) -> UIColor {
-        switch code {
-        case "QF": return UIColor(red: 228/255, green: 0/255, blue: 0/255, alpha: 1)
-        case "JQ": return UIColor(red: 249/255, green: 115/255, blue: 22/255, alpha: 1)
-        case "VA": return UIColor(red: 190/255, green: 18/255, blue: 60/255, alpha: 1)
-        case "NZ": return UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1)
-        case "SQ": return UIColor(red: 29/255, green: 52/255, blue: 115/255, alpha: 1)
-        case "CX": return UIColor(red: 0/255, green: 101/255, blue: 100/255, alpha: 1)
-        case "BR": return UIColor(red: 0/255, green: 122/255, blue: 61/255, alpha: 1)
-        case "CI": return UIColor(red: 162/255, green: 28/255, blue: 116/255, alpha: 1)
-        case "JX": return UIColor(red: 120/255, green: 90/255, blue: 60/255, alpha: 1)
-        case "NH": return UIColor(red: 17/255, green: 34/255, blue: 130/255, alpha: 1)
-        case "JL": return UIColor(red: 204/255, green: 0/255, blue: 0/255, alpha: 1)
-        case "EK": return UIColor(red: 215/255, green: 25/255, blue: 32/255, alpha: 1)
-        case "QR": return UIColor(red: 92/255, green: 6/255, blue: 50/255, alpha: 1)
-        case "UA", "DL", "AA": return UIColor(red: 29/255, green: 78/255, blue: 216/255, alpha: 1)
-        default:
-            let palette: [UIColor] = [
-                UIColor(red: 29/255, green: 78/255, blue: 216/255, alpha: 1),
-                UIColor(red: 2/255, green: 132/255, blue: 199/255, alpha: 1),
-                UIColor(red: 13/255, green: 148/255, blue: 136/255, alpha: 1),
-                UIColor(red: 79/255, green: 70/255, blue: 229/255, alpha: 1),
-                UIColor(red: 51/255, green: 65/255, blue: 85/255, alpha: 1)
-            ]
-            let hash = code.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-            return palette[hash % palette.count]
+        DispatchQueue.main.async {
+            for cb in callbacks {
+                cb(image)
+            }
         }
     }
 }
 
-/// Crisp CoreGraphics vector aircraft silhouettes modeled after Flightradar24's top-down icons.
+/// Crisp CoreGraphics vector aircraft silhouettes modeled directly after Flightradar24's iconic top-down icons.
 enum AircraftRenderer {
     private static var iconCache: [String: UIImage] = [:]
 
@@ -169,26 +153,38 @@ enum AircraftRenderer {
     static func strokeColor(for ac: Aircraft, isSelected: Bool) -> UIColor {
         if ac.isEmergency || isSelected { return .white }
         if ac.isMilitary { return UIColor(red: 0.03, green: 0.18, blue: 0.29, alpha: 1) }
-        return UIColor(red: 0.12, green: 0.09, blue: 0.0, alpha: 1)
+        return UIColor(red: 0.18, green: 0.13, blue: 0.0, alpha: 0.92)
     }
 
-    static func iconSize(for ac: Aircraft, isSelected: Bool) -> CGFloat {
+    static func quantizedZoomScale(for spanDelta: Double) -> CGFloat {
+        if spanDelta > 3.2 { return 0.70 }
+        if spanDelta > 1.2 { return 0.84 }
+        if spanDelta > 0.35 { return 0.95 }
+        return 1.05
+    }
+
+    static func iconSize(for ac: Aircraft, isSelected: Bool, zoomScale: CGFloat) -> CGFloat {
         var base: CGFloat
         switch ac.aircraftClass {
-        case .heavy: base = 32
-        case .airliner: base = 27
-        case .helicopter: base = 24
-        case .light: base = 22
+        case .heavy: base = 31
+        case .airliner: base = 26
+        case .helicopter: base = 23
+        case .light: base = 21
         }
         if isSelected { base += 6 }
         if ac.isEmergency { base += 4 }
-        return base
+        return (base * zoomScale).rounded()
     }
 
-    static func aircraftImage(for ac: Aircraft, colorMode: ColorModeOption, isSelected: Bool) -> UIImage {
+    static func aircraftImage(
+        for ac: Aircraft,
+        colorMode: ColorModeOption,
+        isSelected: Bool,
+        zoomScale: CGFloat = 1.0
+    ) -> UIImage {
         let fill = fillColor(for: ac, colorMode: colorMode, isSelected: isSelected)
         let stroke = strokeColor(for: ac, isSelected: isSelected)
-        let size = iconSize(for: ac, isSelected: isSelected)
+        let size = iconSize(for: ac, isSelected: isSelected, zoomScale: zoomScale)
         let key = "\(ac.aircraftClass.rawValue)-\(fill.description)-\(stroke.description)-\(Int(size))"
         if let cached = iconCache[key] { return cached }
 
@@ -200,12 +196,12 @@ enum AircraftRenderer {
             cg.translateBy(x: 3, y: 3)
             let scale = size / 36.0
             cg.scaleBy(x: scale, y: scale)
-            cg.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 2.5, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+            cg.setShadow(offset: CGSize(width: 0, height: 1.4), blur: 2.2, color: UIColor.black.withAlphaComponent(0.42).cgColor)
 
             let path = silhouettePath(for: ac.aircraftClass)
             fill.setFill()
             stroke.setStroke()
-            path.lineWidth = 1.4
+            path.lineWidth = 1.35
             path.lineJoinStyle = .round
             path.fill()
             path.stroke()
@@ -236,7 +232,7 @@ enum AircraftRenderer {
             cg.restoreGState()
         }
 
-        if iconCache.count > 240 { iconCache.removeAll() }
+        if iconCache.count > 300 { iconCache.removeAll() }
         iconCache[key] = img
         return img
     }

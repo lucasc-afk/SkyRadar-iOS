@@ -49,21 +49,23 @@ final class StyledPolyline: MKPolyline {
     var isDashed: Bool = false
 }
 
-// MARK: - Custom Annotation Views
+// MARK: - Custom Annotation Views (1:1 Flightradar24 Style: Rotated Yellow Plane + Side Transparent Airline Logo)
 
 final class AircraftAnnotationView: MKAnnotationView {
     static let reuseId = "AircraftAnnotationView"
 
     private let iconImageView = UIImageView()
-    private let logoCardView = UIView()
-    private let logoImageView = UIImageView()
 
-    // Unified Flightradar24-style label pill (optionally shows mini airline logo inside!)
+    // Frameless transparent airline logo floating right beside the aircraft silhouette (FR24 style)
+    private let sideLogoView = UIImageView()
+
+    // Optional clean label pill below the aircraft (Full Label mode, Labels ON, Selected, Emergency, Military)
     private let pillContainer = UIView()
     private let pillLogoView = UIImageView()
     private let pillLabel = UILabel()
 
     private var currentHex: String = ""
+    private var lastConfig: (aircraft: Aircraft, heading: Double, colorMode: ColorModeOption, markerStyle: MapMarkerStyleOption, isSelected: Bool, showLabels: Bool, units: UnitSettingsSnapshot, zoomSpan: Double)?
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -74,36 +76,28 @@ final class AircraftAnnotationView: MKAnnotationView {
         iconImageView.contentMode = .center
         addSubview(iconImageView)
 
-        // Airline Logo Mode Card
-        logoCardView.backgroundColor = .white
-        logoCardView.layer.cornerRadius = 8
-        logoCardView.layer.borderWidth = 1.4
-        logoCardView.layer.shadowColor = UIColor.black.cgColor
-        logoCardView.layer.shadowOpacity = 0.22
-        logoCardView.layer.shadowOffset = CGSize(width: 0, height: 1.5)
-        logoCardView.layer.shadowRadius = 3
-        addSubview(logoCardView)
+        // Frameless transparent airline logo with subtle white halo for readability over any basemap
+        sideLogoView.contentMode = .scaleAspectFit
+        sideLogoView.backgroundColor = .clear
+        sideLogoView.layer.shadowColor = UIColor.white.cgColor
+        sideLogoView.layer.shadowOpacity = 0.92
+        sideLogoView.layer.shadowOffset = .zero
+        sideLogoView.layer.shadowRadius = 2.0
+        addSubview(sideLogoView)
 
-        logoImageView.contentMode = .scaleAspectFit
-        logoImageView.layer.cornerRadius = 5
-        logoImageView.clipsToBounds = true
-        logoCardView.addSubview(logoImageView)
-
-        // Label Pill (clean Pure White light style or accent for selected/emergency)
         pillContainer.layer.cornerRadius = 6
-        pillContainer.layer.borderWidth = 0.9
+        pillContainer.layer.borderWidth = 0.85
         pillContainer.layer.shadowColor = UIColor.black.cgColor
-        pillContainer.layer.shadowOpacity = 0.16
+        pillContainer.layer.shadowOpacity = 0.14
         pillContainer.layer.shadowOffset = CGSize(width: 0, height: 1)
-        pillContainer.layer.shadowRadius = 2.2
+        pillContainer.layer.shadowRadius = 2.0
         addSubview(pillContainer)
 
         pillLogoView.contentMode = .scaleAspectFit
-        pillLogoView.layer.cornerRadius = 3
-        pillLogoView.clipsToBounds = true
+        pillLogoView.backgroundColor = .clear
         pillContainer.addSubview(pillLogoView)
 
-        pillLabel.font = .monospacedSystemFont(ofSize: 9.5, weight: .bold)
+        pillLabel.font = .monospacedSystemFont(ofSize: 9.2, weight: .bold)
         pillLabel.textAlignment = .left
         pillContainer.addSubview(pillLabel)
     }
@@ -113,9 +107,12 @@ final class AircraftAnnotationView: MKAnnotationView {
     override func prepareForReuse() {
         super.prepareForReuse()
         currentHex = ""
+        lastConfig = nil
         iconImageView.transform = .identity
-        logoImageView.image = nil
+        sideLogoView.image = nil
+        sideLogoView.isHidden = true
         pillLogoView.image = nil
+        pillLogoView.isHidden = true
     }
 
     func configure(
@@ -125,41 +122,68 @@ final class AircraftAnnotationView: MKAnnotationView {
         markerStyle: MapMarkerStyleOption,
         isSelected: Bool,
         showLabels: Bool,
-        units: UnitSettingsSnapshot
+        units: UnitSettingsSnapshot,
+        zoomSpan: Double
     ) {
         currentHex = aircraft.hex
-        let airlineCode = AirlineLogoCache.shared.airlineCode(for: aircraft)
+        lastConfig = (aircraft, heading, colorMode, markerStyle, isSelected, showLabels, units, zoomSpan)
 
-        let topViewSize: CGSize
-        switch markerStyle {
-        case .airlineLogo:
-            iconImageView.isHidden = true
-            logoCardView.isHidden = false
-            let cardDim: CGFloat = isSelected ? 34 : 28
-            topViewSize = CGSize(width: cardDim, height: cardDim)
-            logoCardView.bounds = CGRect(origin: .zero, size: topViewSize)
-            logoCardView.layer.borderColor = (
-                aircraft.isEmergency ? UIColor.systemRed :
-                isSelected ? FR24Theme.uiBrandBlue :
-                aircraft.isMilitary ? FR24Theme.uiMilitary :
-                UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1)
-            ).cgColor
-            logoImageView.frame = CGRect(x: 3, y: 3, width: cardDim - 6, height: cardDim - 6)
-            applyLogo(code: airlineCode, to: logoImageView, aircraft: aircraft, badgeSize: cardDim - 6)
+        let zoomScale = AircraftRenderer.quantizedZoomScale(for: zoomSpan)
 
-        case .silhouette, .fullLabel:
-            logoCardView.isHidden = true
-            iconImageView.isHidden = false
-            let img = AircraftRenderer.aircraftImage(for: aircraft, colorMode: colorMode, isSelected: isSelected)
-            iconImageView.image = img
-            iconImageView.bounds = CGRect(origin: .zero, size: img.size)
-            iconImageView.transform = CGAffineTransform(rotationAngle: CGFloat(heading * .pi / 180.0))
-            topViewSize = img.size
+        // 1. ALWAYS render the rotated aircraft silhouette (NEVER replaced by solid color squares!)
+        let planeImg = AircraftRenderer.aircraftImage(
+            for: aircraft,
+            colorMode: colorMode,
+            isSelected: isSelected,
+            zoomScale: zoomScale
+        )
+        iconImageView.isHidden = false
+        iconImageView.image = planeImg
+        iconImageView.bounds = CGRect(origin: .zero, size: planeImg.size)
+        iconImageView.transform = CGAffineTransform(rotationAngle: CGFloat(heading * .pi / 180.0))
+
+        // 2. Real transparent airline logo (no fake colored squares)
+        let cachedLogo = AirlineLogoCache.shared.cachedLogo(for: aircraft)
+        let wantsSideLogo = (markerStyle == .airlineLogo) && (isSelected || zoomSpan < 2.2)
+        let wantsPillLogo = (markerStyle == .fullLabel) && !aircraft.isEmergency
+
+        if (wantsSideLogo || wantsPillLogo) && cachedLogo == nil {
+            let expectedHex = aircraft.hex
+            AirlineLogoCache.shared.fetchLogoIfNeeded(for: aircraft) { [weak self] downloaded in
+                guard let self, downloaded != nil, self.currentHex == expectedHex, let cfg = self.lastConfig else { return }
+                self.configure(
+                    aircraft: cfg.aircraft,
+                    heading: cfg.heading,
+                    colorMode: cfg.colorMode,
+                    markerStyle: cfg.markerStyle,
+                    isSelected: cfg.isSelected,
+                    showLabels: cfg.showLabels,
+                    units: cfg.units,
+                    zoomSpan: cfg.zoomSpan
+                )
+            }
         }
 
-        let showPill = (markerStyle == .fullLabel) || showLabels || isSelected || aircraft.isEmergency || aircraft.isMilitary
+        // Compute side logo dimensions preserving original aspect ratio
+        var sideLogoSize = CGSize.zero
+        if wantsSideLogo, let logo = cachedLogo {
+            sideLogoView.isHidden = false
+            sideLogoView.image = logo
+            let targetH = max(11, (14.5 * zoomScale).rounded())
+            let aspect = max(0.8, min(3.2, logo.size.width / max(1, logo.size.height)))
+            let targetW = min((44 * zoomScale).rounded(), (targetH * aspect).rounded())
+            sideLogoSize = CGSize(width: targetW, height: targetH)
+        } else {
+            sideLogoView.isHidden = true
+            sideLogoView.image = nil
+        }
+
+        // 3. Optional label pill (Full Label mode, Labels ON, Selected, Emergency, Military)
+        let showPill = (markerStyle == .fullLabel && (isSelected || zoomSpan < 1.8))
+            || showLabels || isSelected || aircraft.isEmergency || aircraft.isMilitary
         pillContainer.isHidden = !showPill
 
+        var pillSize = CGSize.zero
         if showPill {
             let cs = aircraft.displayPrimaryIdent
             let alt = UnitFormatter.formatAltitudeShort(
@@ -167,7 +191,6 @@ final class AircraftAnnotationView: MKAnnotationView {
                 isGround: aircraft.isOnGround,
                 units: units
             )
-            let includeMiniLogo = (markerStyle == .fullLabel) && !aircraft.isEmergency
 
             if aircraft.isEmergency {
                 pillLabel.text = "⚠ \(aircraft.squawk ?? "EMRG") \(cs)"
@@ -190,60 +213,81 @@ final class AircraftAnnotationView: MKAnnotationView {
                 pillContainer.layer.borderColor = UIColor.white.cgColor
             } else {
                 pillLabel.text = "\(cs) · \(alt)"
-                pillContainer.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+                pillContainer.backgroundColor = UIColor.white.withAlphaComponent(0.95)
                 pillLabel.textColor = FR24Theme.uiCharcoal
                 pillContainer.layer.borderColor = UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1).cgColor
             }
 
             pillLabel.sizeToFit()
-            let logoDim: CGFloat = includeMiniLogo ? 14 : 0
-            let logoSpacing: CGFloat = includeMiniLogo ? 4 : 0
-            let hPad: CGFloat = 6
-            let vPad: CGFloat = 3
-            let pillW = hPad + logoDim + logoSpacing + pillLabel.bounds.width + hPad
-            let pillH = max(pillLabel.bounds.height + vPad * 2, includeMiniLogo ? 18 : 15)
 
-            if includeMiniLogo {
+            var miniLogoW: CGFloat = 0
+            let miniLogoH: CGFloat = 13
+            if wantsPillLogo, let logo = cachedLogo {
                 pillLogoView.isHidden = false
-                pillLogoView.frame = CGRect(x: hPad, y: (pillH - logoDim) / 2, width: logoDim, height: logoDim)
-                applyLogo(code: airlineCode, to: pillLogoView, aircraft: aircraft, badgeSize: logoDim)
+                pillLogoView.image = logo
+                let aspect = max(0.8, min(2.6, logo.size.width / max(1, logo.size.height)))
+                miniLogoW = min(30, (miniLogoH * aspect).rounded())
             } else {
                 pillLogoView.isHidden = true
+                pillLogoView.image = nil
             }
 
+            let hPad: CGFloat = 5.5
+            let vPad: CGFloat = 2.5
+            let logoGap: CGFloat = miniLogoW > 0 ? 4 : 0
+            let pillW = hPad + miniLogoW + logoGap + pillLabel.bounds.width + hPad
+            let pillH = max(pillLabel.bounds.height + vPad * 2, miniLogoW > 0 ? 17 : 15)
+            pillSize = CGSize(width: pillW, height: pillH)
+
+            if miniLogoW > 0 {
+                pillLogoView.frame = CGRect(x: hPad, y: (pillH - miniLogoH) / 2, width: miniLogoW, height: miniLogoH)
+            }
             pillLabel.frame = CGRect(
-                x: hPad + logoDim + logoSpacing,
+                x: hPad + miniLogoW + logoGap,
                 y: (pillH - pillLabel.bounds.height) / 2,
                 width: pillLabel.bounds.width,
                 height: pillLabel.bounds.height
             )
-
-            let totalW = max(topViewSize.width, pillW)
-            let totalH = topViewSize.height + pillH + 4
-            bounds = CGRect(origin: .zero, size: CGSize(width: totalW, height: totalH))
-
-            if markerStyle == .airlineLogo {
-                logoCardView.center = CGPoint(x: totalW / 2, y: topViewSize.height / 2)
-            } else {
-                iconImageView.center = CGPoint(x: totalW / 2, y: topViewSize.height / 2)
-            }
-
-            pillContainer.frame = CGRect(
-                x: (totalW - pillW) / 2,
-                y: topViewSize.height + 2,
-                width: pillW,
-                height: pillH
-            )
-            centerOffset = CGPoint(x: 0, y: (totalH - topViewSize.height) / 2)
-        } else {
-            bounds = CGRect(origin: .zero, size: topViewSize)
-            if markerStyle == .airlineLogo {
-                logoCardView.center = CGPoint(x: bounds.midX, y: bounds.midY)
-            } else {
-                iconImageView.center = CGPoint(x: bounds.midX, y: bounds.midY)
-            }
-            centerOffset = .zero
         }
+
+        // 4. Layout frames & exact centerOffset so the airplane silhouette stays dead-center on GPS coordinate
+        let planeW = planeImg.size.width
+        let planeH = planeImg.size.height
+        let sideGap: CGFloat = sideLogoSize.width > 0 ? 3 : 0
+        let topRowH = max(planeH, sideLogoSize.height)
+        let pillGap: CGFloat = showPill ? 2 : 0
+
+        let leftExtent = max(planeW / 2, showPill ? pillSize.width / 2 : 0)
+        let rightExtent = max(planeW / 2 + sideGap + sideLogoSize.width, showPill ? pillSize.width / 2 : 0)
+        let totalW = leftExtent + rightExtent
+        let totalH = topRowH + pillGap + pillSize.height
+
+        let planeCenterX = leftExtent
+        let planeCenterY = topRowH / 2
+
+        bounds = CGRect(origin: .zero, size: CGSize(width: totalW, height: totalH))
+        iconImageView.center = CGPoint(x: planeCenterX, y: planeCenterY)
+
+        if sideLogoSize.width > 0 {
+            sideLogoView.frame = CGRect(
+                x: planeCenterX + planeW / 2 + sideGap,
+                y: planeCenterY - sideLogoSize.height / 2,
+                width: sideLogoSize.width,
+                height: sideLogoSize.height
+            )
+        }
+
+        if showPill {
+            pillContainer.frame = CGRect(
+                x: planeCenterX - pillSize.width / 2,
+                y: topRowH + pillGap,
+                width: pillSize.width,
+                height: pillSize.height
+            )
+        }
+
+        // Pin aircraft silhouette center directly onto the map coordinate
+        centerOffset = CGPoint(x: (totalW / 2) - planeCenterX, y: (totalH / 2) - planeCenterY)
 
         if aircraft.isEmergency {
             displayPriority = .required
@@ -260,26 +304,11 @@ final class AircraftAnnotationView: MKAnnotationView {
         }
     }
 
-    private func applyLogo(code: String, to imageView: UIImageView, aircraft: Aircraft, badgeSize: CGFloat) {
-        if let cached = AirlineLogoCache.shared.cachedLogo(for: code) {
-            imageView.image = cached
-            return
-        }
-        imageView.image = AirlineLogoCache.shared.monogramImage(
-            for: code,
-            isMilitary: aircraft.isMilitary,
-            isEmergency: aircraft.isEmergency,
-            size: badgeSize
-        )
-        let expectedHex = aircraft.hex
-        AirlineLogoCache.shared.fetchLogoIfNeeded(for: code) { [weak self, weak imageView] downloaded in
-            guard let self, let imageView, let downloaded, self.currentHex == expectedHex else { return }
-            imageView.image = downloaded
-        }
-    }
-
     func updateHeading(_ heading: Double) {
-        guard !iconImageView.isHidden else { return }
+        if var cfg = lastConfig {
+            cfg.heading = heading
+            lastConfig = cfg
+        }
         iconImageView.transform = CGAffineTransform(rotationAngle: CGFloat(heading * .pi / 180.0))
     }
 }
@@ -420,6 +449,7 @@ struct RadarMapView: UIViewRepresentable {
         private var appliedStyle: MapStyleOption?
         private var terrainOverlay: MKTileOverlay?
         private var lastCameraId: UUID?
+        private var currentZoomSpan: Double = 1.6
 
         private var annotationsByHex: [String: AircraftAnnotation] = [:]
         private var routeOverlays: [MKOverlay] = []
@@ -449,6 +479,7 @@ struct RadarMapView: UIViewRepresentable {
 
         func attach(mapView: MKMapView) {
             self.mapView = mapView
+            self.currentZoomSpan = mapView.region.span.latitudeDelta
             let link = CADisplayLink(target: self, selector: #selector(stepDeadReckoning))
             link.add(to: .main, forMode: .common)
             displayLink = link
@@ -512,6 +543,8 @@ struct RadarMapView: UIViewRepresentable {
             on mapView: MKMapView
         ) {
             let now = CACurrentMediaTime()
+            let span = max(0.02, mapView.region.span.latitudeDelta)
+            currentZoomSpan = span
             var activeHexes = Set<String>()
 
             for ac in aircraft {
@@ -564,7 +597,8 @@ struct RadarMapView: UIViewRepresentable {
                             markerStyle: markerStyle,
                             isSelected: ac.hex == selectedHex,
                             showLabels: showLabels,
-                            units: units
+                            units: units,
+                            zoomSpan: span
                         )
                     }
                 } else {
@@ -578,6 +612,23 @@ struct RadarMapView: UIViewRepresentable {
                 mapView.removeAnnotation(ann)
                 annotationsByHex.removeValue(forKey: hex)
                 motionByHex.removeValue(forKey: hex)
+            }
+        }
+
+        private func refreshAnnotationZoomStyles(on mapView: MKMapView, span: Double) {
+            for (hex, ann) in annotationsByHex {
+                if let view = mapView.view(for: ann) as? AircraftAnnotationView {
+                    view.configure(
+                        aircraft: ann.aircraft,
+                        heading: ann.heading,
+                        colorMode: parent.colorMode,
+                        markerStyle: parent.markerStyle,
+                        isSelected: hex == parent.selectedHex,
+                        showLabels: parent.showLabels,
+                        units: parent.units,
+                        zoomSpan: span
+                    )
+                }
             }
         }
 
@@ -611,7 +662,7 @@ struct RadarMapView: UIViewRepresentable {
                     line.lineWidth = 2.8
                     newOverlays.append(line)
                 }
-                let city = AirportLookup.cityName(for: orig.iata, fallback: orig.city)
+                let city = AirportLookup.cityAndCountry(for: orig.iata, fallbackCity: orig.city, compact: true)
                 let pin = RouteEndpointAnnotation(iata: orig.iata, city: city, isOrigin: true, coordinate: origCoord)
                 endpointAnnotations.append(pin)
                 mapView.addAnnotation(pin)
@@ -625,7 +676,7 @@ struct RadarMapView: UIViewRepresentable {
                 line.isDashed = true
                 newOverlays.append(line)
 
-                let city = AirportLookup.cityName(for: dest.iata, fallback: dest.city)
+                let city = AirportLookup.cityAndCountry(for: dest.iata, fallbackCity: dest.city, compact: true)
                 let pin = RouteEndpointAnnotation(iata: dest.iata, city: city, isOrigin: false, coordinate: destCoord)
                 endpointAnnotations.append(pin)
                 mapView.addAnnotation(pin)
@@ -741,7 +792,8 @@ struct RadarMapView: UIViewRepresentable {
                     markerStyle: parent.markerStyle,
                     isSelected: acAnn.hex == parent.selectedHex,
                     showLabels: parent.showLabels,
-                    units: parent.units
+                    units: parent.units,
+                    zoomSpan: currentZoomSpan
                 )
                 return view
             }
@@ -805,6 +857,15 @@ struct RadarMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            let newSpan = max(0.02, mapView.region.span.latitudeDelta)
+            let oldScale = AircraftRenderer.quantizedZoomScale(for: currentZoomSpan)
+            let newScale = AircraftRenderer.quantizedZoomScale(for: newSpan)
+            let crossedLogoThreshold = (currentZoomSpan < 2.2) != (newSpan < 2.2)
+            currentZoomSpan = newSpan
+            if oldScale != newScale || crossedLogoThreshold {
+                refreshAnnotationZoomStyles(on: mapView, span: newSpan)
+            }
+
             regionDebounceWork?.cancel()
             let work = DispatchWorkItem { [weak self, weak mapView] in
                 guard let self, let mapView else { return }

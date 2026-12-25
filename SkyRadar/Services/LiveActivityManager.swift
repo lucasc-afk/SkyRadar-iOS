@@ -1,8 +1,8 @@
 import Foundation
 import ActivityKit
 
-/// Persisted route/flight context so background refresh (BGAppRefreshTask / background wake)
-/// can recompute Live Activity telemetry & distance even without in-memory FlightDetails.
+/// Persisted route/flight context so background refresh (BGAppRefreshTask / background location wake)
+/// can recompute Live Activity telemetry, detect landing, and auto-end even after app relaunch.
 private struct PinnedActivityContext: Codable {
     let hex: String
     var callsignIcao: String
@@ -24,10 +24,14 @@ private struct PinnedActivityContext: Codable {
     var departureDate: Date?
     var etaDate: Date?
     var flightStatus: String?
+    var wasAirborne: Bool
+    var lastKnownAltFt: Double
+    var landedAt: Date?
 }
 
-private let pinnedActivityContextStorageKey = "skyradar_pinned_activity_ctx_v3"
-private let liveActivityStaleWindowSeconds: TimeInterval = 90
+private let pinnedActivityContextStorageKey = "skyradar_pinned_activity_ctx_v4"
+private let liveActivityStaleWindowSeconds: TimeInterval = 120
+private let postLandingAutoDismissSeconds: TimeInterval = 180 // Auto-dismiss 3 min after landing
 
 @MainActor
 final class LiveActivityManager: ObservableObject {
@@ -46,7 +50,6 @@ final class LiveActivityManager: ObservableObject {
             currentActivity = active
             pinnedHex = active.attributes.hex.lowercased()
         } else if let saved = Self.loadSavedContext() {
-            // Activity was dismissed by user from Lock Screen — clean up stale context
             Self.clearSavedContext()
             if pinnedHex == saved.hex.lowercased() {
                 pinnedHex = nil
@@ -71,7 +74,7 @@ final class LiveActivityManager: ObservableObject {
         let savedCtx = Self.loadSavedContext()
         let matchingSaved = (savedCtx?.hex.lowercased() == hexLower) ? savedCtx : nil
 
-        let (state, ctx) = Self.buildStateAndContext(
+        let (state, ctx, shouldScheduleEnd) = Self.buildStateAndContext(
             aircraft: aircraft,
             details: details,
             fallbackContext: matchingSaved,
@@ -79,26 +82,29 @@ final class LiveActivityManager: ObservableObject {
         )
         Self.saveContext(ctx)
 
-        let staleDate = Date().addingTimeInterval(liveActivityStaleWindowSeconds)
+        let staleDate: Date? = shouldScheduleEnd ? nil : Date().addingTimeInterval(liveActivityStaleWindowSeconds)
 
-        // Check all system-tracked activities for this hex (survives relaunch!)
         let matchingActivities = Activity<FlightActivityAttributes>.activities.filter {
             $0.activityState == .active && $0.attributes.hex.lowercased() == hexLower
         }
         if !matchingActivities.isEmpty {
             currentActivity = matchingActivities.first
-            pinnedHex = hexLower
+            pinnedHex = shouldScheduleEnd ? nil : hexLower
             lastPushDate = Date()
             Task {
                 let content = ActivityContent(state: state, staleDate: staleDate)
                 for act in matchingActivities {
-                    await act.update(content)
+                    if shouldScheduleEnd {
+                        await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(postLandingAutoDismissSeconds)))
+                    } else {
+                        await act.update(content)
+                    }
                 }
             }
+            if shouldScheduleEnd { Self.clearSavedContext() }
             return
         }
 
-        // End any other previous Live Activities before starting a new one
         endAllSystemActivities()
 
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
@@ -128,7 +134,7 @@ final class LiveActivityManager: ObservableObject {
 
         let savedCtx = Self.loadSavedContext()
         let matchingSaved = (savedCtx?.hex.lowercased() == hexLower) ? savedCtx : nil
-        let (state, ctx) = Self.buildStateAndContext(
+        let (state, ctx, shouldScheduleEnd) = Self.buildStateAndContext(
             aircraft: aircraft,
             details: details,
             fallbackContext: matchingSaved,
@@ -141,19 +147,70 @@ final class LiveActivityManager: ObservableObject {
         }
 
         guard !activeList.isEmpty else {
-            // User dismissed the Live Activity directly from the Lock Screen
             currentActivity = nil
+            pinnedHex = nil
+            Self.clearSavedContext()
             return
         }
 
         currentActivity = activeList.first
         lastPushDate = Date()
-        let staleDate = Date().addingTimeInterval(liveActivityStaleWindowSeconds)
+        let staleDate: Date? = shouldScheduleEnd ? nil : Date().addingTimeInterval(liveActivityStaleWindowSeconds)
+
+        if shouldScheduleEnd {
+            pinnedHex = nil
+            Self.clearSavedContext()
+        }
 
         Task {
             let content = ActivityContent(state: state, staleDate: staleDate)
             for act in activeList {
-                await act.update(content)
+                if shouldScheduleEnd {
+                    await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(postLandingAutoDismissSeconds)))
+                } else {
+                    await act.update(content)
+                }
+            }
+        }
+    }
+
+    /// Called when ADS-B signal disappears (e.g. aircraft landed and shut off transponder at gate)
+    /// or ETA buffer has elapsed — cleanly transitions Live Activity to "Landed" and schedules auto-end.
+    func handlePinnedAircraftMissing(units: UnitSettingsSnapshot) {
+        guard let hexLower = pinnedHex?.lowercased(),
+              let saved = Self.loadSavedContext(),
+              saved.hex.lowercased() == hexLower else { return }
+
+        let now = Date()
+        let pastEtaBuffer: Bool = {
+            if let eta = saved.etaDate {
+                return now >= eta.addingTimeInterval(180) // 3 min past ETA
+            }
+            return false
+        }()
+        let wasLowOnApproach = saved.wasAirborne && saved.lastKnownAltFt < 4000
+
+        guard pastEtaBuffer || wasLowOnApproach else { return }
+
+        let activeList = Activity<FlightActivityAttributes>.activities.filter {
+            $0.activityState == .active && $0.attributes.hex.lowercased() == hexLower
+        }
+        guard !activeList.isEmpty else {
+            pinnedHex = nil
+            currentActivity = nil
+            Self.clearSavedContext()
+            return
+        }
+
+        let landedState = Self.buildLandedState(from: saved, units: units)
+        pinnedHex = nil
+        currentActivity = nil
+        Self.clearSavedContext()
+
+        Task {
+            let content = ActivityContent(state: landedState, staleDate: nil)
+            for act in activeList {
+                await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(postLandingAutoDismissSeconds)))
             }
         }
     }
@@ -177,46 +234,98 @@ final class LiveActivityManager: ObservableObject {
 
     // MARK: - Background Refresh Entrypoint (BGAppRefreshTask)
 
-    /// Called by BGAppRefreshTask when iOS wakes the app in background (no paid APNs needed).
     nonisolated static func performBackgroundRefresh() async -> Bool {
         let activeList = Activity<FlightActivityAttributes>.activities.filter { $0.activityState == .active }
         guard let target = activeList.first else { return true }
 
         let hexLower = target.attributes.hex.lowercased()
-        guard let liveAc = await AviationAPIService.shared.fetchAircraftByHex(hexLower) else {
-            return false
-        }
-
         let units = UnitSettingsSnapshot.readFromDefaults()
         let savedCtx = loadSavedContext()
         let matchingSaved = (savedCtx?.hex.lowercased() == hexLower) ? savedCtx : nil
 
-        let (state, ctx) = buildStateAndContext(
-            aircraft: liveAc,
-            details: nil,
-            fallbackContext: matchingSaved,
-            units: units
-        )
-        saveContext(ctx)
+        if let liveAc = await AviationAPIService.shared.fetchAircraftByHex(hexLower) {
+            let (state, ctx, shouldScheduleEnd) = buildStateAndContext(
+                aircraft: liveAc,
+                details: nil,
+                fallbackContext: matchingSaved,
+                units: units
+            )
+            if shouldScheduleEnd {
+                clearSavedContext()
+            } else {
+                saveContext(ctx)
+            }
 
-        let content = ActivityContent(
-            state: state,
-            staleDate: Date().addingTimeInterval(liveActivityStaleWindowSeconds)
-        )
-        for act in activeList where act.attributes.hex.lowercased() == hexLower {
-            await act.update(content)
+            let staleDate: Date? = shouldScheduleEnd ? nil : Date().addingTimeInterval(liveActivityStaleWindowSeconds)
+            let content = ActivityContent(state: state, staleDate: staleDate)
+            for act in activeList where act.attributes.hex.lowercased() == hexLower {
+                if shouldScheduleEnd {
+                    await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(postLandingAutoDismissSeconds)))
+                } else {
+                    await act.update(content)
+                }
+            }
+            return true
         }
-        return true
+
+        // Signal lost (transponder off after landing) — check ETA buffer or low-approach transition
+        if let saved = matchingSaved {
+            let now = Date()
+            let pastEta = saved.etaDate.map { now >= $0.addingTimeInterval(180) } ?? false
+            let lowApproach = saved.wasAirborne && saved.lastKnownAltFt < 4000
+            if pastEta || lowApproach {
+                let landedState = buildLandedState(from: saved, units: units)
+                clearSavedContext()
+                let content = ActivityContent(state: landedState, staleDate: nil)
+                for act in activeList where act.attributes.hex.lowercased() == hexLower {
+                    await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(postLandingAutoDismissSeconds)))
+                }
+                return true
+            }
+        }
+        return false
     }
 
-    // MARK: - State & Context Builder
+    // MARK: - State & Context Builders
+
+    nonisolated private static func buildLandedState(
+        from ctx: PinnedActivityContext,
+        units: UnitSettingsSnapshot
+    ) -> FlightActivityAttributes.ContentState {
+        let now = Date()
+        return FlightActivityAttributes.ContentState(
+            callsignIcao: ctx.callsignIcao,
+            callsignIata: ctx.callsignIata,
+            airlineName: ctx.airlineName,
+            aircraftType: ctx.aircraftType,
+            registration: ctx.registration,
+            statusText: "Landed",
+            statusTone: "green",
+            originIata: ctx.originIata,
+            originCity: ctx.originCity,
+            destinationIata: ctx.destinationIata,
+            destinationCity: ctx.destinationCity,
+            originTerminalGate: ctx.originTerminalGate,
+            destinationGateBelt: ctx.destinationGateBelt,
+            progress: 1.0,
+            departureDate: ctx.departureDate,
+            etaText: UnitFormatter.formatTime(now, units: units, timezoneId: ctx.destTimezone),
+            etaDate: nil,
+            remainingDistanceText: "已抵達",
+            altitudeText: "GND",
+            speedText: UnitFormatter.formatSpeed(0, units: units),
+            verticalSpeedText: "0 \(units.verticalSpeed.rawValue)",
+            headingText: "—",
+            updatedAt: now
+        )
+    }
 
     nonisolated private static func buildStateAndContext(
         aircraft: Aircraft,
         details: FlightDetails?,
         fallbackContext: PinnedActivityContext?,
         units: UnitSettingsSnapshot
-    ) -> (FlightActivityAttributes.ContentState, PinnedActivityContext) {
+    ) -> (FlightActivityAttributes.ContentState, PinnedActivityContext, Bool) {
         let origin = details?.route?.origin
         let dest = details?.route?.destination
 
@@ -235,13 +344,13 @@ final class LiveActivityManager: ObservableObject {
         let originCity: String = {
             if originIata == "LIVE" { return "Live Radar" }
             let fb = firstNonEmpty(origin?.city, origin?.name, fallbackContext?.originCity)
-            return AirportLookup.cityName(for: originIata, fallback: fb)
+            return AirportLookup.cityAndCountry(for: originIata, fallbackCity: fb, compact: true)
         }()
 
         let destCity: String = {
             if destIata == "RADAR" || destIata == aircraft.aircraftType { return "En Route" }
             let fb = firstNonEmpty(dest?.city, dest?.name, fallbackContext?.destinationCity)
-            return AirportLookup.cityName(for: destIata, fallback: fb)
+            return AirportLookup.cityAndCountry(for: destIata, fallbackCity: fb, compact: true)
         }()
 
         let originTermGate: String = {
@@ -287,21 +396,35 @@ final class LiveActivityManager: ObservableObject {
         )
 
         let now = Date()
-        let etaDate = details?.times?.arrEstimated
+        let rawEta = details?.times?.arrEstimated
             ?? details?.times?.arrScheduled
             ?? progress?.etaDate
             ?? fallbackContext?.etaDate
 
-        let pct = min(0.98, max(0.02, progress?.percent ?? 0.5))
+        let rawStatus = details?.flightStatus ?? fallbackContext?.flightStatus
+        let statusSaysLanded = (rawStatus?.lowercased().contains("land") == true)
+            || (rawStatus?.lowercased().contains("arrived") == true)
+            || (rawStatus?.lowercased().contains("gate") == true)
 
-        // Build a valid departureDate...etaDate interval for SwiftUI's native live ProgressView(timerInterval:)
+        let wasAirborne = (fallbackContext?.wasAirborne ?? false) || (!aircraft.isOnGround && aircraft.numericAltitudeFt > 300)
+        let nearDestGround = aircraft.isOnGround && (
+            wasAirborne
+            || statusSaysLanded
+            || (progress != nil && progress!.remainingNm < 12)
+            || (rawEta != nil && now >= rawEta!.addingTimeInterval(-900))
+        )
+        let hasLanded = statusSaysLanded || nearDestGround
+
+        let pct = hasLanded ? 1.0 : min(0.98, max(0.02, progress?.percent ?? 0.5))
+        let effectiveEtaDate: Date? = hasLanded ? nil : rawEta
+
         let departureDate: Date? = {
             if let actualDep = details?.times?.depActual ?? details?.times?.depScheduled ?? fallbackContext?.departureDate {
-                if let eta = etaDate, eta > actualDep {
+                if let eta = effectiveEtaDate, eta > actualDep {
                     return actualDep
                 }
             }
-            if let eta = etaDate, eta > now {
+            if let eta = effectiveEtaDate, eta > now {
                 let remainingSec = eta.timeIntervalSince(now)
                 let clampedPct = min(0.95, max(0.05, pct))
                 let totalSec = remainingSec / (1.0 - clampedPct)
@@ -312,7 +435,10 @@ final class LiveActivityManager: ObservableObject {
 
         let destTz = dest?.timezone ?? fallbackContext?.destTimezone
         let etaText: String = {
-            if let d = etaDate {
+            if hasLanded {
+                return UnitFormatter.formatTime(details?.times?.arrActual ?? now, units: units, timezoneId: destTz)
+            }
+            if let d = rawEta {
                 return UnitFormatter.formatTime(d, units: units, timezoneId: destTz)
             }
             return "—"
@@ -321,10 +447,12 @@ final class LiveActivityManager: ObservableObject {
         let vRate = aircraft.verticalRateFpm ?? 0
         let statusText: String
         let statusTone: String
-        let rawStatus = details?.flightStatus ?? fallbackContext?.flightStatus
         if aircraft.isEmergency {
             statusText = "SQUAWK \(aircraft.squawk ?? "EMRG")"
             statusTone = "red"
+        } else if hasLanded {
+            statusText = "Landed"
+            statusTone = "green"
         } else if aircraft.isOnGround {
             statusText = "On Ground"
             statusTone = "amber"
@@ -338,7 +466,7 @@ final class LiveActivityManager: ObservableObject {
             statusText = "Descending"
             statusTone = "blue"
         } else {
-            statusText = "In Flight"
+            statusText = "Airborne"
             statusTone = "green"
         }
 
@@ -364,9 +492,9 @@ final class LiveActivityManager: ObservableObject {
             progress: pct,
             departureDate: departureDate,
             etaText: etaText,
-            etaDate: etaDate,
-            remainingDistanceText: UnitFormatter.formatDistance(nm: progress?.remainingNm, units: units),
-            altitudeText: UnitFormatter.formatAltitude(altFt: aircraft.altBaroFt ?? aircraft.altGeomFt, isGround: aircraft.isOnGround, units: units),
+            etaDate: effectiveEtaDate,
+            remainingDistanceText: hasLanded ? "已抵達" : UnitFormatter.formatDistance(nm: progress?.remainingNm, units: units),
+            altitudeText: UnitFormatter.formatAltitude(altFt: aircraft.altBaroFt ?? aircraft.altGeomFt, isGround: aircraft.isOnGround || hasLanded, units: units),
             speedText: UnitFormatter.formatSpeed(aircraft.gsKt, units: units),
             verticalSpeedText: UnitFormatter.formatVerticalSpeed(aircraft.verticalRateFpm, units: units),
             headingText: UnitFormatter.formatHeading(aircraft.effectiveHeading),
@@ -392,11 +520,14 @@ final class LiveActivityManager: ObservableObject {
             destLon: effectiveDest?.longitude,
             destTimezone: destTz,
             departureDate: departureDate,
-            etaDate: etaDate,
-            flightStatus: rawStatus
+            etaDate: rawEta,
+            flightStatus: rawStatus,
+            wasAirborne: wasAirborne,
+            lastKnownAltFt: aircraft.numericAltitudeFt,
+            landedAt: hasLanded ? (fallbackContext?.landedAt ?? now) : nil
         )
 
-        return (state, ctx)
+        return (state, ctx, hasLanded)
     }
 
     nonisolated private static func fallbackEndpoint(
