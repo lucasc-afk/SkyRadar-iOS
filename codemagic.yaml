@@ -1,0 +1,90 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build SkyRadar Unsigned iOS IPA
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check Xcode & Swift versions
+        script: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen & Generate Xcode Project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build Unsigned Release App (iphoneos)
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -project SkyRadar.xcodeproj \
+            -scheme SkyRadar \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Sanitize Bundles, Verify Permissions & Package Unsigned IPAs
+        script: |
+          set -e
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/SkyRadar.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: SkyRadar.app not found at $APP_PATH"
+            exit 1
+          fi
+
+          WIDGET_PATH="$APP_PATH/PlugIns/SkyRadarWidgets.appex"
+          if [ ! -d "$WIDGET_PATH" ]; then
+            echo "ERROR: SkyRadarWidgets.appex not found in $APP_PATH/PlugIns/"
+            ls -la "$APP_PATH"
+            exit 1
+          fi
+
+          # Prepare clean Payload for Full IPA (with Live Activity Widget Extension)
+          rm -rf build/Payload build/PayloadNoWidget SkyRadar-unsigned.ipa SkyRadar-NoWidget-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/SkyRadar.app
+
+          # Strip any residual signatures, provisioning profiles, or Finder clutter
+          find build/Payload -name "_CodeSignature" -type d -exec rm -rf {} +
+          find build/Payload -name "embedded.mobileprovision" -type f -delete
+          find build/Payload -name ".DS_Store" -type f -delete
+          find build/Payload -name "*.dSYM" -type d -exec rm -rf {} +
+
+          # Ensure executable permissions on both main binary and widget extension binary
+          chmod 755 build/Payload/SkyRadar.app/SkyRadar
+          chmod 755 build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/SkyRadarWidgets
+
+          echo "=== Verified Binary Permissions ==="
+          ls -la build/Payload/SkyRadar.app/SkyRadar
+          ls -la build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/SkyRadarWidgets
+
+          echo "=== Verified Main App Info.plist ==="
+          plutil -p build/Payload/SkyRadar.app/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDevelopmentRegion|NSSupportsLiveActivities|CFBundleExecutable"
+
+          echo "=== Verified Widget Extension Info.plist ==="
+          plutil -p build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDevelopmentRegion|NSExtensionPointIdentifier|CFBundleExecutable"
+
+          # Package Full IPA (with Widget Extension)
+          (cd build && zip -qry ../SkyRadar-unsigned.ipa Payload)
+
+          # Package single-bundle fallback IPA (without PlugIns/SkyRadarWidgets.appex)
+          mkdir -p build/PayloadNoWidget
+          cp -R build/Payload/SkyRadar.app build/PayloadNoWidget/SkyRadar.app
+          rm -rf build/PayloadNoWidget/SkyRadar.app/PlugIns
+          (cd build/PayloadNoWidget && mkdir -p Payload && mv SkyRadar.app Payload/ && zip -qry ../../SkyRadar-NoWidget-unsigned.ipa Payload)
+
+          ls -lh SkyRadar-unsigned.ipa SkyRadar-NoWidget-unsigned.ipa
+
+    artifacts:
+      - SkyRadar-unsigned.ipa
+      - SkyRadar-NoWidget-unsigned.ipa
