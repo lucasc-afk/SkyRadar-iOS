@@ -78,10 +78,24 @@ jobs:
           ls -la build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/SkyRadarWidgets
 
           echo "=== Verified Main App Info.plist ==="
-          plutil -p build/Payload/SkyRadar.app/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDevelopmentRegion|NSSupportsLiveActivities|CFBundleExecutable"
+          plutil -p build/Payload/SkyRadar.app/Info.plist
 
           echo "=== Verified Widget Extension Info.plist ==="
-          plutil -p build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDevelopmentRegion|NSExtensionPointIdentifier|CFBundleExecutable"
+          plutil -p build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/Info.plist
+
+          # Hard assertions so NSExtension & NSSupportsLiveActivities can NEVER be stripped
+          EXT_ID=$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/Info.plist)
+          if [ "$EXT_ID" != "com.apple.widgetkit-extension" ]; then
+            echo "ERROR: Missing or invalid NSExtensionPointIdentifier: '$EXT_ID'"
+            exit 1
+          fi
+
+          LIVE_ACT=$(/usr/libexec/PlistBuddy -c "Print :NSSupportsLiveActivities" build/Payload/SkyRadar.app/Info.plist)
+          if [ "$LIVE_ACT" != "true" ]; then
+            echo "ERROR: Missing NSSupportsLiveActivities on main app Info.plist"
+            exit 1
+          fi
+          echo "Verified NSExtensionPointIdentifier=$EXT_ID and NSSupportsLiveActivities=$LIVE_ACT"
 
           # Package Full IPA (with Widget Extension)
           (cd build && zip -qry ../SkyRadar-unsigned.ipa Payload)
