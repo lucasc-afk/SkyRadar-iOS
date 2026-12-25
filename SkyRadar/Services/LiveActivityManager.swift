@@ -26,14 +26,14 @@ private struct PinnedActivityContext: Codable {
     var flightStatus: String?
 }
 
+private let pinnedActivityContextStorageKey = "skyradar_pinned_activity_ctx_v3"
+private let liveActivityStaleWindowSeconds: TimeInterval = 90
+
 @MainActor
 final class LiveActivityManager: ObservableObject {
     @Published private(set) var pinnedHex: String? = nil
     @Published private(set) var lastPushDate: Date? = nil
     private var currentActivity: Activity<FlightActivityAttributes>? = nil
-
-    private static let contextStorageKey = "skyradar_pinned_activity_ctx_v3"
-    private static let staleWindowSeconds: TimeInterval = 90
 
     init() {
         restoreExistingActivities()
@@ -79,7 +79,7 @@ final class LiveActivityManager: ObservableObject {
         )
         Self.saveContext(ctx)
 
-        let staleDate = Date().addingTimeInterval(Self.staleWindowSeconds)
+        let staleDate = Date().addingTimeInterval(liveActivityStaleWindowSeconds)
 
         // Check all system-tracked activities for this hex (survives relaunch!)
         let matchingActivities = Activity<FlightActivityAttributes>.activities.filter {
@@ -148,7 +148,7 @@ final class LiveActivityManager: ObservableObject {
 
         currentActivity = activeList.first
         lastPushDate = Date()
-        let staleDate = Date().addingTimeInterval(Self.staleWindowSeconds)
+        let staleDate = Date().addingTimeInterval(liveActivityStaleWindowSeconds)
 
         Task {
             let content = ActivityContent(state: state, staleDate: staleDate)
@@ -201,7 +201,7 @@ final class LiveActivityManager: ObservableObject {
 
         let content = ActivityContent(
             state: state,
-            staleDate: Date().addingTimeInterval(staleWindowSeconds)
+            staleDate: Date().addingTimeInterval(liveActivityStaleWindowSeconds)
         )
         for act in activeList where act.attributes.hex.lowercased() == hexLower {
             await act.update(content)
@@ -432,16 +432,16 @@ final class LiveActivityManager: ObservableObject {
 
     nonisolated private static func saveContext(_ ctx: PinnedActivityContext) {
         if let data = try? JSONEncoder().encode(ctx) {
-            UserDefaults.standard.set(data, forKey: contextStorageKey)
+            UserDefaults.standard.set(data, forKey: pinnedActivityContextStorageKey)
         }
     }
 
     nonisolated private static func loadSavedContext() -> PinnedActivityContext? {
-        guard let data = UserDefaults.standard.data(forKey: contextStorageKey) else { return nil }
+        guard let data = UserDefaults.standard.data(forKey: pinnedActivityContextStorageKey) else { return nil }
         return try? JSONDecoder().decode(PinnedActivityContext.self, from: data)
     }
 
     nonisolated private static func clearSavedContext() {
-        UserDefaults.standard.removeObject(forKey: contextStorageKey)
+        UserDefaults.standard.removeObject(forKey: pinnedActivityContextStorageKey)
     }
 }

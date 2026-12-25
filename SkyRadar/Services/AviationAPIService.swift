@@ -433,13 +433,14 @@ actor AviationAPIService {
         if cleanHex.isEmpty, let faHex = fa?.hex, !faHex.isEmpty {
             cleanHex = faHex.uppercased()
         }
+        let resolvedHex = cleanHex
 
-        async let hexdbAcTask: HexdbAircraftData? = cleanHex.isEmpty ? nil : fetchHexdbAircraft(hex: cleanHex)
-        async let photosTask: [AircraftPhoto] = cleanHex.isEmpty ? [] : fetchMultiAircraftPhotos(hex: cleanHex)
+        async let hexdbAcTask: HexdbAircraftData? = resolvedHex.isEmpty ? nil : fetchHexdbAircraft(hex: resolvedHex)
+        async let photosTask: [AircraftPhoto] = resolvedHex.isEmpty ? [] : fetchMultiAircraftPhotos(hex: resolvedHex)
         async let weatherTask: UpperWeatherFallback? = (needWeatherFallback && lat != nil && lon != nil)
             ? fetchUpperAirWeather(lat: lat!, lon: lon!, altFt: altFt)
             : nil
-        async let adsbdbMsnTask: AdsbdbAircraftData? = cleanHex.isEmpty ? nil : fetchAdsbdbAircraftQuick(hex: cleanHex)
+        async let adsbdbMsnTask: AdsbdbAircraftData? = resolvedHex.isEmpty ? nil : fetchAdsbdbAircraftQuick(hex: resolvedHex)
 
         let hexdbAc = await hexdbAcTask
         let photos = await photosTask

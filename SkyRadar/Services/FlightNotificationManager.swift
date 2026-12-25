@@ -47,7 +47,7 @@ final class FlightNotificationManager: ObservableObject {
                 return
             }
 
-            scheduleNotifications(for: aircraft, details: details, units: units)
+            scheduleNotifications(aircraft: aircraft, details: details, units: units)
             alertedHexes.insert(key)
             previousGroundState[key] = aircraft.isOnGround
             persist()
@@ -94,7 +94,7 @@ final class FlightNotificationManager: ObservableObject {
         }
 
         // Refresh scheduled 30m landing trigger whenever fresh ETA is known
-        scheduleNotifications(for: aircraft, details: details, units: units)
+        scheduleNotifications(aircraft: aircraft, details: details, units: units)
     }
 
     private func scheduleNotifications(aircraft: Aircraft, details: FlightDetails?, units: UnitSettingsSnapshot) {
