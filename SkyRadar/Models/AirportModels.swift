@@ -100,6 +100,19 @@ struct AirportEventItem: Identifiable, Hashable {
     let text: String
 }
 
+enum AirportScheduleMode: String {
+    case departures
+    case arrivals
+}
+
+struct AirportScheduleWindowResult {
+    let flights: [AirportBoardFlight]
+    let windowStart: Date
+    let windowEnd: Date
+    let sourceName: String
+    let needsExtendedApiKeyHint: Bool
+}
+
 struct AirportBoardFlight: Identifiable, Hashable {
     let id = UUID()
     let hex: String
@@ -117,10 +130,23 @@ struct AirportBoardFlight: Identifiable, Hashable {
     let statusColor: String // "green", "amber", "red", "gray"
     let registration: String?
     let isLive: Bool
+    let isScheduledOnly: Bool
     let altFt: Double?
     let gsKt: Double?
     let lat: Double?
     let lon: Double?
+
+    /// Stable deduplication key combining operating flight number and 30-minute time bucket
+    var dedupeKey: String {
+        let ident = (iataFlight.isEmpty ? callsign : iataFlight)
+            .replacingOccurrences(of: " ", with: "")
+            .uppercased()
+        if let d = eventDate {
+            let bucket = Int(d.timeIntervalSince1970 / 1800.0)
+            return "\(ident)#\(bucket)"
+        }
+        return "\(ident)#\(displayTime)"
+    }
 }
 
 struct AirportOnGroundAircraft: Identifiable, Hashable {

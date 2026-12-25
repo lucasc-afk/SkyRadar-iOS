@@ -179,6 +179,15 @@ final class AppSettingsStore: ObservableObject {
     @AppStorage("skyradar_bg_keepalive") var backgroundKeepAliveEnabled: Bool = false {
         didSet { objectWillChange.send() }
     }
+    /// Optional free-tier AeroDataBox RapidAPI key to unlock 4–7 day future airport timetables worldwide
+    @AppStorage("skyradar_aerodatabox_key") var aeroDataBoxApiKey: String = "" {
+        didSet { objectWillChange.send() }
+    }
+
+    static func readAeroDataBoxKeyFromDefaults() -> String {
+        (UserDefaults.standard.string(forKey: "skyradar_aerodatabox_key") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var altitude: AltitudeUnit {
         get { AltitudeUnit(rawValue: altitudeRaw) ?? .ft }

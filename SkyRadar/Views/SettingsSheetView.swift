@@ -210,7 +210,54 @@ struct SettingsSheetView: View {
                         )
                     }
 
-                    // 4. Map Styles
+                    // 4. Optional AeroDataBox API Key (Unlocks +4 to +7 day global schedules)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("進階未來班表 API（AeroDataBox）", systemImage: "calendar.badge.plus")
+                                .font(.system(size: 12.5, weight: .heavy))
+                                .foregroundColor(FR24Theme.textPrimary)
+                            Spacer()
+                            Text(settings.aeroDataBoxApiKey.trimmingCharacters(in: .whitespaces).isEmpty ? "選填" : "已設定")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(settings.aeroDataBoxApiKey.trimmingCharacters(in: .whitespaces).isEmpty ? FR24Theme.textSecondary : FR24Theme.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(settings.aeroDataBoxApiKey.trimmingCharacters(in: .whitespaces).isEmpty ? FR24Theme.surfaceSubtle : FR24Theme.greenBg)
+                                .clipShape(Capsule())
+                        }
+
+                        Text("內建免費全球班表已涵蓋過去 2 天～未來 3 天（香港 HKG 免 Key 支援至 14 天）。若需查詢全球機場 4～7 天後班表，可填入免費 RapidAPI AeroDataBox 金鑰：")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(FR24Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 6) {
+                            SecureField("貼上 X-RapidAPI-Key（選填）", text: $settings.aeroDataBoxApiKey)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled(true)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(FR24Theme.background)
+                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(FR24Theme.divider, lineWidth: 1))
+
+                            if !settings.aeroDataBoxApiKey.isEmpty {
+                                Button {
+                                    settings.aeroDataBoxApiKey = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(FR24Theme.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                    .padding(13)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
+
+                    // 5. Map Styles
                     VStack(alignment: .leading, spacing: 9) {
                         Label("雷達地圖樣式", systemImage: "map.fill")
                             .font(.system(size: 12.5, weight: .heavy))

@@ -14,6 +14,19 @@ struct AirportBoardSheetView: View {
         case onGround = "On ground"
     }
 
+    private struct ScheduleFeedState {
+        var flights: [AirportBoardFlight] = []
+        var selectedDayOffset: Int = 0 // -1=昨天, 0=今天, 1=明天, 2=後天 ... 7=未來7天
+        var earliestWindowStart: Date? = nil
+        var latestWindowEnd: Date? = nil
+        var loadingInitial: Bool = false
+        var loadingEarlier: Bool = false
+        var loadingLater: Bool = false
+        var sourceName: String = ""
+        var needsApiKeyHint: Bool = false
+        var didLoadInitial: Bool = false
+    }
+
     @State private var tab: AirportTab = .general
     @State private var board: AirportBoardData? = nil
     @State private var loading: Bool = true
@@ -24,6 +37,15 @@ struct AirportBoardSheetView: View {
     @State private var openStats: Bool = false
     @State private var openRunways: Bool = true
     @State private var expandedRowId: UUID? = nil
+
+    @State private var depFeed = ScheduleFeedState()
+    @State private var arrFeed = ScheduleFeedState()
+
+    private let dayOffsets: [Int] = [-1, 0, 1, 2, 3, 4, 5, 6, 7]
+
+    private var airportTimeZone: TimeZone {
+        TimeZone(identifier: airport.timezone) ?? .current
+    }
 
     private var elevDisplay: String {
         guard let m = board?.elevationM else { return "Elev. —" }
@@ -74,11 +96,11 @@ struct AirportBoardSheetView: View {
 
                     HStack(spacing: 6) {
                         Button {
-                            Task { await loadBoard() }
+                            Task { await refreshActiveTab() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(loading ? FR24Theme.brandBlue : FR24Theme.textSecondary)
+                                .foregroundColor((loading || depFeed.loadingInitial || arrFeed.loadingInitial) ? FR24Theme.brandBlue : FR24Theme.textSecondary)
                                 .frame(width: 30, height: 30)
                                 .background(FR24Theme.surfaceSubtle)
                                 .clipShape(Circle())
@@ -107,9 +129,9 @@ struct AirportBoardSheetView: View {
                 case .general:
                     generalTabContent
                 case .departures:
-                    scheduleListView(board?.departures ?? [], mode: .departures)
+                    paginatedScheduleView(mode: .departures, feed: depFeed)
                 case .arrivals:
-                    scheduleListView(board?.arrivals ?? [], mode: .arrivals)
+                    paginatedScheduleView(mode: .arrivals, feed: arrFeed)
                 case .onGround:
                     onGroundListView
                 }
@@ -119,8 +141,8 @@ struct AirportBoardSheetView: View {
             // Pure White 4-Tab Bottom Bar
             HStack(spacing: 0) {
                 airportTabButton(.general, icon: "safari.fill", count: nil)
-                airportTabButton(.departures, icon: "airplane.departure", count: board?.departures.count)
-                airportTabButton(.arrivals, icon: "airplane.arrival", count: board?.arrivals.count)
+                airportTabButton(.departures, icon: "airplane.departure", count: depFeed.flights.isEmpty ? board?.departures.count : depFeed.flights.count)
+                airportTabButton(.arrivals, icon: "airplane.arrival", count: arrFeed.flights.isEmpty ? board?.arrivals.count : arrFeed.flights.count)
                 airportTabButton(.onGround, icon: "airplane", count: board?.onGround.count)
             }
             .padding(.top, 6)
@@ -134,20 +156,202 @@ struct AirportBoardSheetView: View {
         .task(id: airport.icao) {
             await loadBoard()
         }
+        .onChange(of: tab) { _, newTab in
+            if newTab == .departures && !depFeed.didLoadInitial {
+                Task { await loadDay(offset: depFeed.selectedDayOffset, mode: .departures) }
+            } else if newTab == .arrivals && !arrFeed.didLoadInitial {
+                Task { await loadDay(offset: arrFeed.selectedDayOffset, mode: .arrivals) }
+            }
+        }
     }
+
+    // MARK: - Loading & Pagination Logic
 
     private func loadBoard() async {
         loading = true
+        depFeed = ScheduleFeedState()
+        arrFeed = ScheduleFeedState()
         let data = await AviationAPIService.shared.fetchAirportBoard(airport: airport)
         board = data
         loading = false
+
+        // Seed today's tabs with live FlightAware/FR24 data right away
+        let nowAligned = AviationAPIService.alignToSixHourWindow(Date(), timezoneId: airport.timezone)
+        if !data.departures.isEmpty {
+            depFeed.flights = data.departures
+            depFeed.earliestWindowStart = nowAligned
+            depFeed.latestWindowEnd = nowAligned.addingTimeInterval(6 * 3600)
+            depFeed.sourceName = "即時雷達 + FlightAware"
+        }
+        if !data.arrivals.isEmpty {
+            arrFeed.flights = data.arrivals
+            arrFeed.earliestWindowStart = nowAligned
+            arrFeed.latestWindowEnd = nowAligned.addingTimeInterval(6 * 3600)
+            arrFeed.sourceName = "即時雷達 + FlightAware"
+        }
+
+        if tab == .departures {
+            await loadDay(offset: 0, mode: .departures)
+        } else if tab == .arrivals {
+            await loadDay(offset: 0, mode: .arrivals)
+        }
+    }
+
+    private func refreshActiveTab() async {
+        switch tab {
+        case .general, .onGround:
+            await loadBoard()
+        case .departures:
+            await loadDay(offset: depFeed.selectedDayOffset, mode: .departures)
+        case .arrivals:
+            await loadDay(offset: arrFeed.selectedDayOffset, mode: .arrivals)
+        }
+    }
+
+    private func targetWindowStart(forDayOffset offset: Int) -> Date {
+        let now = Date()
+        if offset == 0 {
+            return AviationAPIService.alignToSixHourWindow(now, timezoneId: airport.timezone)
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = airportTimeZone
+        guard let targetDay = cal.date(byAdding: .day, value: offset, to: now) else {
+            return AviationAPIService.alignToSixHourWindow(now, timezoneId: airport.timezone)
+        }
+        var comps = cal.dateComponents([.year, .month, .day], from: targetDay)
+        comps.hour = 6 // Start morning 06:00–12:00 block (user can tap Load Earlier for 00:00–06:00 or Load Later for 12:00–24:00)
+        comps.minute = 0
+        comps.second = 0
+        comps.timeZone = airportTimeZone
+        return cal.date(from: comps) ?? targetDay
+    }
+
+    private func loadDay(offset: Int, mode: AirportScheduleMode) async {
+        let start = targetWindowStart(forDayOffset: offset)
+        updateFeed(mode) {
+            $0.selectedDayOffset = offset
+            $0.loadingInitial = true
+            $0.needsApiKeyHint = false
+            $0.didLoadInitial = true
+            if offset != 0 {
+                $0.flights = []
+            }
+        }
+
+        let res = await AviationAPIService.shared.fetchAirportScheduleWindow(
+            airport: airport,
+            mode: mode,
+            windowStart: start
+        )
+
+        let baseLive: [AirportBoardFlight]
+        if offset == 0 {
+            baseLive = (mode == .departures) ? (board?.departures ?? []) : (board?.arrivals ?? [])
+        } else {
+            baseLive = []
+        }
+
+        let merged = mergeAndSortFlights(existing: baseLive, incoming: res.flights)
+
+        updateFeed(mode) {
+            $0.flights = merged
+            $0.earliestWindowStart = res.windowStart
+            $0.latestWindowEnd = res.windowEnd
+            $0.sourceName = (offset == 0 && !baseLive.isEmpty) ? "即時雷達 + \(res.sourceName)" : res.sourceName
+            $0.needsApiKeyHint = res.needsExtendedApiKeyHint
+            $0.loadingInitial = false
+        }
+    }
+
+    private func loadEarlier(mode: AirportScheduleMode) async {
+        let currentStart = (mode == .departures ? depFeed.earliestWindowStart : arrFeed.earliestWindowStart)
+            ?? AviationAPIService.alignToSixHourWindow(Date(), timezoneId: airport.timezone)
+        let prevStart = AviationAPIService.alignToSixHourWindow(
+            currentStart.addingTimeInterval(-6 * 3600),
+            timezoneId: airport.timezone
+        )
+
+        updateFeed(mode) { $0.loadingEarlier = true }
+
+        let res = await AviationAPIService.shared.fetchAirportScheduleWindow(
+            airport: airport,
+            mode: mode,
+            windowStart: prevStart
+        )
+
+        updateFeed(mode) {
+            $0.flights = mergeAndSortFlights(existing: $0.flights, incoming: res.flights)
+            $0.earliestWindowStart = res.windowStart
+            if !res.sourceName.isEmpty && $0.sourceName.isEmpty {
+                $0.sourceName = res.sourceName
+            }
+            $0.loadingEarlier = false
+        }
+    }
+
+    private func loadLater(mode: AirportScheduleMode) async {
+        let currentEnd = (mode == .departures ? depFeed.latestWindowEnd : arrFeed.latestWindowEnd)
+            ?? AviationAPIService.alignToSixHourWindow(Date(), timezoneId: airport.timezone).addingTimeInterval(6 * 3600)
+        let nextStart = AviationAPIService.alignToSixHourWindow(currentEnd, timezoneId: airport.timezone)
+
+        updateFeed(mode) { $0.loadingLater = true }
+
+        let res = await AviationAPIService.shared.fetchAirportScheduleWindow(
+            airport: airport,
+            mode: mode,
+            windowStart: nextStart
+        )
+
+        updateFeed(mode) {
+            $0.flights = mergeAndSortFlights(existing: $0.flights, incoming: res.flights)
+            $0.latestWindowEnd = res.windowEnd
+            if res.needsExtendedApiKeyHint {
+                $0.needsApiKeyHint = true
+            }
+            if !res.sourceName.isEmpty && $0.sourceName.isEmpty {
+                $0.sourceName = res.sourceName
+            }
+            $0.loadingLater = false
+        }
+    }
+
+    private func updateFeed(_ mode: AirportScheduleMode, _ mutate: (inout ScheduleFeedState) -> Void) {
+        if mode == .departures {
+            mutate(&depFeed)
+        } else {
+            mutate(&arrFeed)
+        }
+    }
+
+    /// Merges flight arrays preferring live-tracked / aircraft-type-enriched entries,
+    /// then sorts strictly by real UTC Date / Unix timestamp (never by formatted time string).
+    private func mergeAndSortFlights(existing: [AirportBoardFlight], incoming: [AirportBoardFlight]) -> [AirportBoardFlight] {
+        var map: [String: AirportBoardFlight] = [:]
+        for f in existing {
+            map[f.dedupeKey] = f
+        }
+        for f in incoming {
+            let key = f.dedupeKey
+            if let old = map[key] {
+                // Keep richer entry (prefer LIVE > has aircraft type > has eventDate)
+                let oldScore = (old.isLive ? 4 : 0) + (old.aircraftType != "—" ? 2 : 0) + (old.eventDate != nil ? 1 : 0)
+                let newScore = (f.isLive ? 4 : 0) + (f.aircraftType != "—" ? 2 : 0) + (f.eventDate != nil ? 1 : 0)
+                if newScore > oldScore {
+                    map[key] = f
+                }
+            } else {
+                map[key] = f
+            }
+        }
+        return map.values.sorted {
+            ($0.eventDate ?? .distantFuture).timeIntervalSince1970 < ($1.eventDate ?? .distantFuture).timeIntervalSince1970
+        }
     }
 
     // MARK: - Tab 1: General
 
     private var generalTabContent: some View {
         VStack(spacing: 10) {
-            // Airport Photos Carousel
             let photos = board?.photos ?? []
             if loading && photos.isEmpty {
                 HStack(spacing: 8) {
@@ -196,7 +400,6 @@ struct AirportBoardSheetView: View {
                 }
             }
 
-            // 3-Column Clean White Weather Card + Expandable METAR
             VStack(spacing: 0) {
                 let m = board?.metar
                 HStack(spacing: 0) {
@@ -305,7 +508,6 @@ struct AirportBoardSheetView: View {
             .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
             .padding(.horizontal, 12)
 
-            // 4 Professional Accordions
             VStack(spacing: 8) {
                 accordionSection(
                     title: "DISRUPTIONS",
@@ -440,133 +642,399 @@ struct AirportBoardSheetView: View {
         }
     }
 
-    // MARK: - Tabs 2 & 3: Departures / Arrivals
+    // MARK: - Tabs 2 & 3: Paginated Multi-Day Departures / Arrivals
 
-    private func scheduleListView(_ rows: [AirportBoardFlight], mode: AirportTab) -> some View {
-        Group {
-            if loading && rows.isEmpty {
+    private func paginatedScheduleView(mode: AirportScheduleMode, feed: ScheduleFeedState) -> some View {
+        VStack(spacing: 0) {
+            // 1. Horizontal Multi-Day Date Switcher (昨天 / 今天 / 明天 / 後天 / 未來 7 天)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(dayOffsets, id: \.self) { offset in
+                        let selected = feed.selectedDayOffset == offset
+                        let info = dayChipInfo(offset: offset)
+                        Button {
+                            expandedRowId = nil
+                            Task { await loadDay(offset: offset, mode: mode) }
+                        } label: {
+                            VStack(spacing: 1.5) {
+                                Text(info.title)
+                                    .font(.system(size: 10.5, weight: selected ? .heavy : .bold))
+                                Text(info.dateLabel)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .opacity(selected ? 0.92 : 0.72)
+                            }
+                            .foregroundColor(selected ? .white : FR24Theme.textPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(selected ? FR24Theme.brandBlue : Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(selected ? FR24Theme.brandBlue : FR24Theme.divider, lineWidth: 1)
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+            }
+            .background(FR24Theme.background)
+
+            // Active Window Status Bar
+            if let start = feed.earliestWindowStart, let end = feed.latestWindowEnd {
+                HStack(spacing: 6) {
+                    Text("範圍 \(windowSummaryText(start: start, end: end))")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(FR24Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer()
+                    if !feed.sourceName.isEmpty {
+                        Text(feed.sourceName)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(FR24Theme.brandBlue)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(FR24Theme.skyBg)
+                            .clipShape(Capsule())
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 7)
+            }
+
+            // 2. Load Earlier Button (載入更早航班)
+            Button {
+                Task { await loadEarlier(mode: mode) }
+            } label: {
+                HStack(spacing: 6) {
+                    if feed.loadingEarlier {
+                        ProgressView().scaleEffect(0.75)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 13))
+                    }
+                    Text(loadEarlierLabel(start: feed.earliestWindowStart))
+                        .font(.system(size: 11.5, weight: .heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundColor(FR24Theme.brandBlue)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(FR24Theme.brandBlue.opacity(0.35), lineWidth: 1))
+            }
+            .disabled(feed.loadingEarlier || feed.loadingInitial)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
+            // 3. Flight Rows (with Cross-Day Date Headers)
+            if (loading || feed.loadingInitial) && feed.flights.isEmpty {
                 VStack(spacing: 8) {
                     ProgressView()
                     Text("載入真實時刻表與即時雷達數據...")
                         .font(.system(size: 12))
                         .foregroundColor(FR24Theme.textSecondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 180)
-            } else if rows.isEmpty {
-                Text("目前時段無公開即時航班資料")
-                    .font(.system(size: 12))
-                    .foregroundColor(FR24Theme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 140)
+                .frame(maxWidth: .infinity, minHeight: 160)
+            } else if feed.flights.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: feed.needsApiKeyHint ? "key.fill" : "calendar.badge.clock")
+                        .font(.system(size: 24))
+                        .foregroundColor(feed.needsApiKeyHint ? FR24Theme.amberText : FR24Theme.textSecondary)
+                    Text(feed.needsApiKeyHint
+                         ? "免費公開班表目前已開放至未來 2–3 天"
+                         : "此時段無公開航班排程（可點上方「載入更早」或下方「載入未來更多」）")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(FR24Theme.textPrimary)
+                        .multilineTextAlignment(.center)
+                    if feed.needsApiKeyHint {
+                        Text("若需查詢全球機場 4–7 天後的未來班表，可前往「設定 → 進階未來班表 API（AeroDataBox）」填入免費 RapidAPI Key 立即解鎖（香港 HKG 機場免 Key 支援至 14 天）。")
+                            .font(.system(size: 11))
+                            .foregroundColor(FR24Theme.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
+                .padding(.horizontal, 12)
             } else {
+                let rows = feed.flights
                 LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        let isOpen = expandedRowId == row.id
-                        let cityDisplay = AirportLookup.cityName(for: row.otherIata, fallback: row.otherCity)
-                        VStack(spacing: 0) {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.22)) {
-                                    expandedRowId = isOpen ? nil : row.id
-                                }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(row.eventDate.map { UnitFormatter.formatTime($0, units: units, timezoneId: airport.timezone) } ?? row.displayTime)
-                                            .font(.system(size: 13, weight: .black, design: .monospaced))
-                                            .foregroundColor(FR24Theme.textPrimary)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.75)
-                                        HStack(spacing: 4) {
-                                            Circle()
-                                                .fill(row.statusColor == "red" ? FR24Theme.red : (row.statusColor == "green" ? FR24Theme.green : Color(hex: 0xF59E0B)))
-                                                .frame(width: 6.5, height: 6.5)
-                                            Text(row.status)
-                                                .font(.system(size: 9.5, weight: .semibold))
-                                                .foregroundColor(FR24Theme.textSecondary)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.75)
-                                        }
-                                    }
-                                    .frame(width: 56, alignment: .leading)
-
-                                    AirlineLogoView(iata: row.airlineIata, fallback: row.airlineName)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(cityDisplay) (\(row.otherIata))")
-                                            .font(.system(size: 12.5, weight: .bold))
-                                            .foregroundColor(FR24Theme.textPrimary)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.75)
-
-                                        HStack(spacing: 4) {
-                                            Text(row.iataFlight)
-                                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                                .foregroundColor(FR24Theme.brandBlue)
-                                                .lineLimit(1)
-                                            if row.aircraftType != "—" {
-                                                Text(row.aircraftType)
-                                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                                    .foregroundColor(FR24Theme.textPrimary)
-                                                    .padding(.horizontal, 4)
-                                                    .padding(.vertical, 1)
-                                                    .background(FR24Theme.background)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(FR24Theme.divider, lineWidth: 0.8))
-                                            }
-                                            Text(row.airlineName)
-                                                .font(.system(size: 9.5))
-                                                .foregroundColor(FR24Theme.textSecondary)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                                    VStack(alignment: .trailing, spacing: 2) {
-                                        if row.isLive {
-                                            Text("✈ LIVE")
-                                                .font(.system(size: 9, weight: .black, design: .monospaced))
-                                                .foregroundColor(.white)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(FR24Theme.brandBlue)
-                                                .clipShape(Capsule())
-                                            if let alt = row.altFt {
-                                                Text("\(UnitFormatter.formatAltitudeShort(altFt: alt, isGround: false, units: units)) · \(UnitFormatter.formatSpeed(row.gsKt, units: units))")
-                                                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                                                    .foregroundColor(FR24Theme.textSecondary)
-                                                    .lineLimit(1)
-                                                    .minimumScaleFactor(0.7)
-                                            }
-                                        } else {
-                                            Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundColor(FR24Theme.textSecondary)
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(isOpen ? FR24Theme.background : Color.white)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                        let dayKey = rowDayKey(row.eventDate)
+                        let prevDayKey = idx > 0 ? rowDayKey(rows[idx - 1].eventDate) : nil
+                        if let dk = dayKey, (idx == 0 || dk != prevDayKey) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "calendar")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(FR24Theme.brandBlue)
+                                Text(dayBannerTitle(for: row.eventDate))
+                                    .font(.system(size: 10.5, weight: .heavy))
+                                    .foregroundColor(FR24Theme.textPrimary)
+                                Spacer()
+                                Text("\(airport.iata) 當地時間")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(FR24Theme.textSecondary)
                             }
-
-                            if isOpen {
-                                FlightRowAccordionDetailView(
-                                    row: row,
-                                    isDeparture: mode == .departures,
-                                    units: units,
-                                    onViewOnMap: {
-                                        onSelectBoardFlight(row)
-                                        onClose()
-                                    }
-                                )
-                            }
-
-                            Divider()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(FR24Theme.surfaceSubtle)
                         }
+
+                        flightScheduleRow(row: row, mode: mode)
+                        Divider()
                     }
                 }
                 .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
+                .padding(.horizontal, 12)
+            }
+
+            // Optional hint banner when scrolling past +3d into unconfigured future window
+            if feed.needsApiKeyHint && !feed.flights.isEmpty {
+                HStack(spacing: 7) {
+                    Image(systemName: "info.circle.fill").foregroundColor(FR24Theme.brandBlue)
+                    Text("更遠的 +4～+7 天全球班表可在「設定」填入免費 AeroDataBox Key 解鎖。")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(FR24Theme.textSecondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(FR24Theme.skyBg.opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+            }
+
+            // 4. Load Later Button (載入未來更多航班)
+            Button {
+                Task { await loadLater(mode: mode) }
+            } label: {
+                HStack(spacing: 6) {
+                    if feed.loadingLater {
+                        ProgressView().tint(.white).scaleEffect(0.75)
+                    } else {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 13))
+                    }
+                    Text(loadLaterLabel(end: feed.latestWindowEnd))
+                        .font(.system(size: 11.5, weight: .heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(FR24Theme.brandBlue)
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+            }
+            .disabled(feed.loadingLater || feed.loadingInitial)
+            .padding(.horizontal, 12)
+            .padding(.top, 9)
+            .padding(.bottom, 16)
+        }
+    }
+
+    @ViewBuilder
+    private func flightScheduleRow(row: AirportBoardFlight, mode: AirportScheduleMode) -> some View {
+        let isOpen = expandedRowId == row.id
+        let cityDisplay = AirportLookup.cityName(for: row.otherIata, fallback: row.otherCity)
+
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    expandedRowId = isOpen ? nil : row.id
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.eventDate.map { UnitFormatter.formatTime($0, units: units, timezoneId: airport.timezone) } ?? row.displayTime)
+                            .font(.system(size: 13, weight: .black, design: .monospaced))
+                            .foregroundColor(FR24Theme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(row.statusColor == "red" ? FR24Theme.red : (row.statusColor == "green" ? FR24Theme.green : Color(hex: 0xF59E0B)))
+                                .frame(width: 6.5, height: 6.5)
+                            Text(row.status)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(FR24Theme.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                    .frame(width: 58, alignment: .leading)
+
+                    AirlineLogoView(iata: row.airlineIata, fallback: row.airlineName)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(cityDisplay) (\(row.otherIata))")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(FR24Theme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+
+                        HStack(spacing: 4) {
+                            Text(row.iataFlight)
+                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                .foregroundColor(FR24Theme.brandBlue)
+                                .lineLimit(1)
+                            if row.aircraftType != "—" {
+                                Text(row.aircraftType)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(FR24Theme.textPrimary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(FR24Theme.background)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(FR24Theme.divider, lineWidth: 0.8))
+                            }
+                            Text(row.airlineName)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(FR24Theme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Right Badge: Clearly distinguish ✈ LIVE vs 預計班表 (Scheduled)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if row.isLive {
+                            Text("✈ LIVE")
+                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(FR24Theme.brandBlue)
+                                .clipShape(Capsule())
+                            if let alt = row.altFt {
+                                Text("\(UnitFormatter.formatAltitudeShort(altFt: alt, isGround: false, units: units)) · \(UnitFormatter.formatSpeed(row.gsKt, units: units))")
+                                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(FR24Theme.textSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                        } else if row.isScheduledOnly || row.status == "Scheduled" {
+                            Text("預計班表")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(FR24Theme.amberText)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(FR24Theme.amberBg)
+                                .clipShape(Capsule())
+                        } else {
+                            Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(FR24Theme.textSecondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(isOpen ? FR24Theme.background : Color.white)
+            }
+
+            if isOpen {
+                FlightRowAccordionDetailView(
+                    row: row,
+                    isDeparture: mode == .departures,
+                    units: units,
+                    onViewOnMap: {
+                        onSelectBoardFlight(row)
+                        onClose()
+                    }
+                )
             }
         }
+    }
+
+    // MARK: - Date & Window Formatting Helpers (Strictly in Airport IANA Timezone)
+
+    private func dayChipInfo(offset: Int) -> (title: String, dateLabel: String) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = airportTimeZone
+        let target = cal.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = airportTimeZone
+        df.dateFormat = "MM/dd"
+        let dLabel = df.string(from: target)
+
+        let title: String
+        switch offset {
+        case -1: title = "昨天"
+        case 0: title = "今天"
+        case 1: title = "明天"
+        case 2: title = "後天"
+        default:
+            let wd = cal.component(.weekday, from: target)
+            let names = ["", "週日", "週一", "週二", "週三", "週四", "週五", "週六"]
+            title = (wd >= 1 && wd <= 7) ? names[wd] : "+\(offset)天"
+        }
+        return (title, dLabel)
+    }
+
+    private func rowDayKey(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = airportTimeZone
+        df.dateFormat = "yyyy-MM-dd"
+        return df.string(from: date)
+    }
+
+    private func dayBannerTitle(for date: Date?) -> String {
+        guard let date else { return "航班時刻" }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = airportTimeZone
+        df.dateFormat = "MM/dd (EEE)"
+        return df.string(from: date)
+    }
+
+    private func windowSummaryText(start: Date, end: Date) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = airportTimeZone
+        df.dateFormat = "MM/dd HH:mm"
+        return "\(df.string(from: start)) → \(df.string(from: end))"
+    }
+
+    private func loadEarlierLabel(start: Date?) -> String {
+        guard let start else { return "載入更早航班 (Load Earlier)" }
+        let prev = start.addingTimeInterval(-6 * 3600)
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = airportTimeZone
+        df.dateFormat = "MM/dd HH:mm"
+        let endDf = DateFormatter()
+        endDf.locale = Locale(identifier: "en_US_POSIX")
+        endDf.timeZone = airportTimeZone
+        endDf.dateFormat = "HH:mm"
+        return "載入更早航班（\(df.string(from: prev)) – \(endDf.string(from: start))）"
+    }
+
+    private func loadLaterLabel(end: Date?) -> String {
+        guard let end else { return "載入未來更多航班 (Load Later)" }
+        let nextEnd = end.addingTimeInterval(6 * 3600)
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = airportTimeZone
+        df.dateFormat = "MM/dd HH:mm"
+        let endDf = DateFormatter()
+        endDf.locale = Locale(identifier: "en_US_POSIX")
+        endDf.timeZone = airportTimeZone
+        endDf.dateFormat = "HH:mm"
+        return "載入未來更多航班（\(df.string(from: end)) – \(endDf.string(from: nextEnd))）"
     }
 
     // MARK: - Tab 4: On Ground
@@ -866,7 +1334,6 @@ private struct FlightRowAccordionDetailView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(FR24Theme.divider, lineWidth: 1))
                 }
 
-                // 3-Column Time Grid
                 HStack(spacing: 6) {
                     timeCol("SCHEDULED DEP", UnitFormatter.formatTime(details?.times?.depScheduled, units: units, timezoneId: details?.route?.origin?.timezone), FR24Theme.textPrimary)
                     timeCol("ACTUAL DEP", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: details?.route?.origin?.timezone), FR24Theme.green)

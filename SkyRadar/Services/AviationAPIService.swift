@@ -601,6 +601,7 @@ actor AviationAPIService {
                 statusColor: row.statusColor,
                 registration: liveAdsb?.registration ?? liveFr24?.reg,
                 isLive: isAirborne,
+                isScheduledOnly: !isAirborne && row.status == "Scheduled",
                 altFt: altFt,
                 gsKt: gsKt,
                 lat: liveAdsb?.lat ?? liveFr24?.lat,
@@ -651,6 +652,7 @@ actor AviationAPIService {
                     statusColor: "green",
                     registration: f.reg,
                     isLive: !f.onGround && f.altBaro > 100,
+                    isScheduledOnly: false,
                     altFt: f.onGround ? 0 : f.altBaro,
                     gsKt: f.gs,
                     lat: f.lat,
@@ -674,6 +676,7 @@ actor AviationAPIService {
                     statusColor: "green",
                     registration: f.reg,
                     isLive: !f.onGround && f.altBaro > 100,
+                    isScheduledOnly: false,
                     altFt: f.onGround ? 0 : f.altBaro,
                     gsKt: f.gs,
                     lat: f.lat,
@@ -800,13 +803,508 @@ actor AviationAPIService {
                 onGroundCount: onGround.count
             ),
             latestEvents: events,
-            departures: Array(departures.prefix(35)),
-            arrivals: Array(arrivals.prefix(35)),
-            onGround: Array(onGround.prefix(40)),
+            departures: departures,
+            arrivals: arrivals,
+            onGround: Array(onGround.prefix(60)),
             updatedAt: Date()
         )
         setCached(key, value: board, ttl: 60)
         return board
+    }
+
+    // MARK: - 3b. Paginated Multi-Day Airport Schedule Fetcher (Load Earlier / Load Later / Date Switcher)
+
+    /// Aligns any Date to the start of its 6-hour local block (00:00, 06:00, 12:00, 18:00) in the airport's IANA timezone.
+    nonisolated static func alignToSixHourWindow(_ date: Date, timezoneId: String) -> Date {
+        let tz = TimeZone(identifier: timezoneId) ?? .current
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        var comps = cal.dateComponents([.year, .month, .day, .hour], from: date)
+        let h = comps.hour ?? 0
+        comps.hour = (h / 6) * 6
+        comps.minute = 0
+        comps.second = 0
+        comps.timeZone = tz
+        return cal.date(from: comps) ?? date
+    }
+
+    /// Fetches a 6-hour paginated schedule window for ANY airport worldwide, supporting Load Earlier / Load Later & multi-day date switching.
+    /// Priority:
+    /// 1. Official Airport Open REST API (e.g., HKG up to ±14 days, zero key)
+    /// 2. FlightStats global 6-hour paginated JSON (worldwide -2d to +2/+3d, zero key)
+    /// 3. Optional AeroDataBox RapidAPI (worldwide up to +7d when user sets a free API key in Settings)
+    /// Plus live ADS-B / FR24 radar cross-enrichment for flights overlapping current time.
+    func fetchAirportScheduleWindow(
+        airport: MajorAirportPin,
+        mode: AirportScheduleMode,
+        windowStart: Date
+    ) async -> AirportScheduleWindowResult {
+        let alignedStart = Self.alignToSixHourWindow(windowStart, timezoneId: airport.timezone)
+        let windowEnd = alignedStart.addingTimeInterval(6 * 3600)
+        let cacheKey = "airport_sched_win_v1:\(airport.iata):\(mode.rawValue):\(Int(alignedStart.timeIntervalSince1970))"
+
+        let now = Date()
+        let isNearNow = (alignedStart <= now.addingTimeInterval(4 * 3600)) && (windowEnd >= now.addingTimeInterval(-4 * 3600))
+
+        if !isNearNow, let cached: AirportScheduleWindowResult = getCached(cacheKey) {
+            return cached
+        }
+
+        var flights: [AirportBoardFlight] = []
+        var sourceName = "FlightStats"
+        var needsKeyHint = false
+
+        // 1. Official HKG Open Airport REST API (supports past 14d & future 14d, zero key)
+        if airport.iata.uppercased() == "HKG" {
+            let hkg = await fetchHKGOfficialSchedule(
+                mode: mode,
+                windowStart: alignedStart,
+                windowEnd: windowEnd,
+                timezoneId: airport.timezone
+            )
+            if !hkg.isEmpty {
+                flights = hkg
+                sourceName = "HKG 官方班表"
+            }
+        }
+
+        // 2. FlightStats Global Paginated 6-Hour JSON (worldwide -2d to +2/+3d, zero key)
+        if flights.isEmpty {
+            let fs = await fetchFlightStatsSchedule(
+                iata: airport.iata,
+                mode: mode,
+                windowStart: alignedStart,
+                timezoneId: airport.timezone
+            )
+            if !fs.isEmpty {
+                flights = fs
+                sourceName = "FlightStats 全球班表"
+            }
+        }
+
+        // 3. Optional AeroDataBox RapidAPI (for +3d to +7d worldwide when user configured a free key)
+        if flights.isEmpty {
+            let adbKey = AppSettingsStore.readAeroDataBoxKeyFromDefaults()
+            if !adbKey.isEmpty {
+                let adb = await fetchAeroDataBoxSchedule(
+                    iata: airport.iata,
+                    mode: mode,
+                    windowStart: alignedStart,
+                    windowEnd: windowEnd,
+                    timezoneId: airport.timezone,
+                    apiKey: adbKey
+                )
+                if !adb.isEmpty {
+                    flights = adb
+                    sourceName = "AeroDataBox 未來班表"
+                }
+            } else if alignedStart > now.addingTimeInterval(36 * 3600) {
+                needsKeyHint = true
+            }
+        }
+
+        // Cross-enrich with live ADS-B & FR24 radar if this window overlaps current time
+        if isNearNow && !flights.isEmpty {
+            async let fr24Task = fetchFR24Zone(lat: airport.lat, lon: airport.lon, radiusNm: 240)
+            async let adsbTask = fetchNearAirportAdsb(lat: airport.lat, lon: airport.lon)
+            let fr24Zone = await fr24Task
+            let adsbNear = await adsbTask
+
+            var adsbByIataOrCs: [String: Aircraft] = [:]
+            for ac in adsbNear {
+                if !ac.cleanCallsign.isEmpty { adsbByIataOrCs[ac.cleanCallsign] = ac }
+                if let iataF = GeoUtils.callsignToIataFlight(ac.cleanCallsign) {
+                    adsbByIataOrCs[iataF] = ac
+                }
+            }
+
+            flights = flights.map { row in
+                let cleanIata = row.iataFlight.replacingOccurrences(of: " ", with: "").uppercased()
+                let liveAdsb = adsbByIataOrCs[cleanIata] ?? adsbByIataOrCs[row.callsign]
+                let liveFr24 = fr24Zone.byCallsign[cleanIata] ?? fr24Zone.byCallsign[row.callsign]
+
+                let isAirborne = (liveAdsb != nil && !liveAdsb!.isOnGround && liveAdsb!.numericAltitudeFt > 100) ||
+                    (liveFr24 != nil && !liveFr24!.onGround && liveFr24!.altBaro > 100)
+
+                guard liveAdsb != nil || liveFr24 != nil else { return row }
+
+                let altFt: Double? = liveAdsb?.numericAltitudeFt ?? liveFr24.map { $0.onGround ? 0 : $0.altBaro }
+                let gsKt: Double? = liveAdsb?.gsKt ?? liveFr24?.gs
+                let acType = liveAdsb?.aircraftType ?? liveFr24?.type ?? row.aircraftType
+                let reg = liveAdsb?.registration ?? liveFr24?.reg ?? row.registration
+
+                return AirportBoardFlight(
+                    hex: (liveAdsb?.hex ?? liveFr24?.hex ?? row.hex).lowercased(),
+                    callsign: liveAdsb?.cleanCallsign.isEmpty == false ? liveAdsb!.cleanCallsign : (liveFr24?.callsign.isEmpty == false ? liveFr24!.callsign : row.callsign),
+                    iataFlight: row.iataFlight,
+                    airlineName: row.airlineName,
+                    airlineIata: row.airlineIata,
+                    aircraftType: acType,
+                    aircraftDesc: liveAdsb?.desc ?? row.aircraftDesc,
+                    otherIata: row.otherIata,
+                    otherCity: row.otherCity,
+                    eventDate: row.eventDate,
+                    displayTime: row.displayTime,
+                    status: isAirborne ? (mode == .departures ? "Departed" : "En Route") : row.status,
+                    statusColor: isAirborne ? "green" : row.statusColor,
+                    registration: reg,
+                    isLive: isAirborne,
+                    isScheduledOnly: !isAirborne && row.isScheduledOnly,
+                    altFt: altFt,
+                    gsKt: gsKt,
+                    lat: liveAdsb?.lat ?? liveFr24?.lat ?? row.lat,
+                    lon: liveAdsb?.lon ?? liveFr24?.lon ?? row.lon
+                )
+            }
+        }
+
+        // Deduplicate & sort strictly by real UTC Date / Unix timestamp (never by formatted string)
+        var seen = Set<String>()
+        var deduped: [AirportBoardFlight] = []
+        for f in flights {
+            if seen.insert(f.dedupeKey).inserted {
+                deduped.append(f)
+            }
+        }
+        deduped.sort {
+            ($0.eventDate ?? .distantFuture).timeIntervalSince1970 < ($1.eventDate ?? .distantFuture).timeIntervalSince1970
+        }
+
+        let result = AirportScheduleWindowResult(
+            flights: deduped,
+            windowStart: alignedStart,
+            windowEnd: windowEnd,
+            sourceName: sourceName,
+            needsExtendedApiKeyHint: needsKeyHint
+        )
+        if !deduped.isEmpty {
+            setCached(cacheKey, value: result, ttl: isNearNow ? 90 : 900)
+        }
+        return result
+    }
+
+    // MARK: - FlightStats Global Paginated 6-Hour JSON Parser
+
+    private func fetchFlightStatsSchedule(
+        iata: String,
+        mode: AirportScheduleMode,
+        windowStart: Date,
+        timezoneId: String
+    ) async -> [AirportBoardFlight] {
+        let tz = TimeZone(identifier: timezoneId) ?? .current
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let comps = cal.dateComponents([.year, .month, .day, .hour], from: windowStart)
+        guard let y = comps.year, let m = comps.month, let d = comps.day, let h = comps.hour else { return [] }
+
+        let modeSeg = mode == .departures ? "departures" : "arrivals"
+        let url = "https://www.flightstats.com/v2/flight-tracker/\(modeSeg)/\(iata.uppercased())/?year=\(y)&month=\(m)&date=\(d)&hour=\(h)"
+        guard let (data, status) = try? await fetchData(urlString: url, browserHeaders: true, timeout: 10),
+              status == 200,
+              let html = String(data: data, encoding: .utf8) else {
+            return []
+        }
+
+        guard let jsonStr = Self.firstRegexGroup(in: html, pattern: "id=\"__NEXT_DATA__\"[^>]*>([\\s\\S]*?)</script>")
+            ?? Self.firstRegexGroup(in: html, pattern: "__NEXT_DATA__\\s*=\\s*(\\{[\\s\\S]*?\\})\\s*;?\\s*</script>"),
+              let jsonData = jsonStr.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+            return []
+        }
+
+        let props = root["props"] as? [String: Any]
+        let initialState = props?["initialState"] as? [String: Any]
+        let ft = initialState?["flightTracker"] as? [String: Any]
+        let route = ft?["route"] as? [String: Any]
+        guard let rawFlights = route?["flights"] as? [[String: Any]] else { return [] }
+
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter()
+        isoPlain.formatOptions = [.withInternetDateTime]
+
+        let localFmt = DateFormatter()
+        localFmt.locale = Locale(identifier: "en_US_POSIX")
+        localFmt.timeZone = tz
+        localFmt.dateFormat = "HH:mm"
+
+        let now = Date()
+        var out: [AirportBoardFlight] = []
+        out.reserveCapacity(rawFlights.count)
+
+        for item in rawFlights {
+            // Skip duplicate codeshare marketing entries; keep operating carrier flights
+            if let isCs = item["isCodeshare"] as? Bool, isCs { continue }
+            if let opBy = item["operatedBy"] as? String,
+               !opBy.isEmpty,
+               !opBy.lowercased().contains("on behalf of") {
+                continue
+            }
+
+            let carrier = item["carrier"] as? [String: Any]
+            let fsCode = (carrier?["fs"] as? String ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+            let flightNum = (carrier?["flightNumber"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let airlineName = (carrier?["name"] as? String ?? fsCode).trimmingCharacters(in: .whitespaces)
+            guard !fsCode.isEmpty, !flightNum.isEmpty else { continue }
+
+            let iataFlight = "\(fsCode)\(flightNum)"
+            let otherAp = item["airport"] as? [String: Any]
+            let otherIata = (otherAp?["fs"] as? String ?? "---").uppercased()
+            let otherCityRaw = (otherAp?["city"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let otherCity = AirportLookup.cityName(for: otherIata, fallback: otherCityRaw.isEmpty ? nil : otherCityRaw)
+
+            let sortTimeStr = item["sortTime"] as? String ?? ""
+            let eventDate = isoFrac.date(from: sortTimeStr) ?? isoPlain.date(from: sortTimeStr)
+
+            let timeObj = (mode == .departures ? item["departureTime"] : item["arrivalTime"]) as? [String: Any]
+            let time24 = timeObj?["time24"] as? String
+            let displayTime = eventDate.map { localFmt.string(from: $0) } ?? time24 ?? "—"
+
+            let isFuture = (eventDate ?? now) > now.addingTimeInterval(60)
+            let status: String
+            let statusColor: String
+            if isFuture {
+                status = "Scheduled"
+                statusColor = "amber"
+            } else {
+                status = (mode == .departures) ? "Departed" : "Landed"
+                statusColor = "green"
+            }
+
+            out.append(AirportBoardFlight(
+                hex: "",
+                callsign: iataFlight,
+                iataFlight: iataFlight,
+                airlineName: airlineName,
+                airlineIata: fsCode.count == 2 ? fsCode : nil,
+                aircraftType: "—",
+                aircraftDesc: "",
+                otherIata: otherIata,
+                otherCity: otherCity,
+                eventDate: eventDate,
+                displayTime: displayTime,
+                status: status,
+                statusColor: statusColor,
+                registration: nil,
+                isLive: false,
+                isScheduledOnly: isFuture,
+                altFt: nil,
+                gsKt: nil,
+                lat: nil,
+                lon: nil
+            ))
+        }
+        return out
+    }
+
+    // MARK: - HKG Official Open Airport REST API (Past 14d & Future 14d, Zero Key)
+
+    private func fetchHKGOfficialSchedule(
+        mode: AirportScheduleMode,
+        windowStart: Date,
+        windowEnd: Date,
+        timezoneId: String
+    ) async -> [AirportBoardFlight] {
+        let tz = TimeZone(identifier: timezoneId) ?? TimeZone(identifier: "Asia/Hong_Kong")!
+        let dayFmt = DateFormatter()
+        dayFmt.locale = Locale(identifier: "en_US_POSIX")
+        dayFmt.timeZone = tz
+        dayFmt.dateFormat = "yyyy-MM-dd"
+        let dateStr = dayFmt.string(from: windowStart)
+
+        let arrFlag = mode == .arrivals ? "true" : "false"
+        let url = "https://www.hongkongairport.com/flightinfo-rest/rest/flights/past?date=\(dateStr)&lang=en&cargo=false&arrival=\(arrFlag)"
+        guard let json = try? await fetchJSONObject(urlString: url, browserHeaders: true, timeout: 9),
+              let days = json as? [[String: Any]] else {
+            return []
+        }
+
+        let dtFmt = DateFormatter()
+        dtFmt.locale = Locale(identifier: "en_US_POSIX")
+        dtFmt.timeZone = tz
+        dtFmt.dateFormat = "yyyy-MM-dd HH:mm"
+
+        let hhmmFmt = DateFormatter()
+        hhmmFmt.locale = Locale(identifier: "en_US_POSIX")
+        hhmmFmt.timeZone = tz
+        hhmmFmt.dateFormat = "HH:mm"
+
+        let now = Date()
+        var out: [AirportBoardFlight] = []
+
+        for dayObj in days {
+            let dStr = (dayObj["date"] as? String) ?? dateStr
+            guard let list = dayObj["list"] as? [[String: Any]] else { continue }
+            for row in list {
+                guard let timeStr = row["time"] as? String,
+                      let eventDate = dtFmt.date(from: "\(dStr) \(timeStr)"),
+                      eventDate >= windowStart && eventDate < windowEnd else { continue }
+
+                guard let flightsArr = row["flight"] as? [[String: Any]],
+                      let primary = flightsArr.first,
+                      let rawNo = primary["no"] as? String else { continue }
+
+                let iataFlight = rawNo.replacingOccurrences(of: " ", with: "").uppercased()
+                let airlineIcao = (primary["airline"] as? String ?? "").uppercased()
+                let airlineIata = GeoUtils.icaoToIataAirline[airlineIcao] ?? (iataFlight.count >= 2 ? String(iataFlight.prefix(2)) : nil)
+
+                let apArr = (mode == .departures ? row["destination"] : row["origin"]) as? [String]
+                let otherIata = (apArr?.first ?? "---").uppercased()
+                let otherCity = AirportLookup.cityName(for: otherIata)
+
+                let rawStatus = (row["status"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                let isFuture = eventDate > now.addingTimeInterval(60)
+                let status: String
+                let statusColor: String
+                if rawStatus.lowercased().contains("cancel") {
+                    status = "Cancelled"
+                    statusColor = "red"
+                } else if rawStatus.lowercased().contains("delay") {
+                    status = "Delayed"
+                    statusColor = "red"
+                } else if rawStatus.lowercased().contains("dep") {
+                    status = "Departed"
+                    statusColor = "green"
+                } else if rawStatus.lowercased().contains("land") || rawStatus.lowercased().contains("gate") {
+                    status = "Landed"
+                    statusColor = "green"
+                } else if !rawStatus.isEmpty {
+                    status = rawStatus
+                    statusColor = "green"
+                } else {
+                    status = isFuture ? "Scheduled" : (mode == .departures ? "Departed" : "Landed")
+                    statusColor = isFuture ? "amber" : "green"
+                }
+
+                out.append(AirportBoardFlight(
+                    hex: "",
+                    callsign: iataFlight,
+                    iataFlight: iataFlight,
+                    airlineName: airlineIcao.isEmpty ? iataFlight : airlineIcao,
+                    airlineIata: airlineIata,
+                    aircraftType: "—",
+                    aircraftDesc: "",
+                    otherIata: otherIata,
+                    otherCity: otherCity,
+                    eventDate: eventDate,
+                    displayTime: hhmmFmt.string(from: eventDate),
+                    status: status,
+                    statusColor: statusColor,
+                    registration: nil,
+                    isLive: false,
+                    isScheduledOnly: isFuture && rawStatus.isEmpty,
+                    altFt: nil,
+                    gsKt: nil,
+                    lat: nil,
+                    lon: nil
+                ))
+            }
+        }
+        return out
+    }
+
+    // MARK: - Optional AeroDataBox RapidAPI (Up to 7 Days Future Worldwide)
+
+    private func fetchAeroDataBoxSchedule(
+        iata: String,
+        mode: AirportScheduleMode,
+        windowStart: Date,
+        windowEnd: Date,
+        timezoneId: String,
+        apiKey: String
+    ) async -> [AirportBoardFlight] {
+        let tz = TimeZone(identifier: timezoneId) ?? .current
+        let localIsoFmt = DateFormatter()
+        localIsoFmt.locale = Locale(identifier: "en_US_POSIX")
+        localIsoFmt.timeZone = tz
+        localIsoFmt.dateFormat = "yyyy-MM-dd'T'HH:mm"
+
+        let fromStr = localIsoFmt.string(from: windowStart)
+        let toStr = localIsoFmt.string(from: windowEnd)
+        let dir = mode == .departures ? "Departure" : "Arrival"
+        let urlStr = "https://aerodatabox.p.rapidapi.com/flights/airports/iata/\(iata.uppercased())/\(fromStr)/\(toStr)?direction=\(dir)&withCancelled=true&withCodeshared=false&withCargo=false"
+
+        guard let url = URL(string: urlStr) else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        req.setValue(apiKey, forHTTPHeaderField: "X-RapidAPI-Key")
+        req.setValue("aerodatabox.p.rapidapi.com", forHTTPHeaderField: "X-RapidAPI-Host")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              http.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return []
+        }
+
+        let listKey = mode == .departures ? "departures" : "arrivals"
+        guard let list = root[listKey] as? [[String: Any]] else { return [] }
+
+        let utcFmt = DateFormatter()
+        utcFmt.locale = Locale(identifier: "en_US_POSIX")
+        utcFmt.timeZone = TimeZone(secondsFromGMT: 0)
+        utcFmt.dateFormat = "yyyy-MM-dd HH:mm'Z'"
+
+        let hhmmFmt = DateFormatter()
+        hhmmFmt.locale = Locale(identifier: "en_US_POSIX")
+        hhmmFmt.timeZone = tz
+        hhmmFmt.dateFormat = "HH:mm"
+
+        let now = Date()
+        var out: [AirportBoardFlight] = []
+
+        for item in list {
+            let num = (item["number"] as? String ?? "").replacingOccurrences(of: " ", with: "").uppercased()
+            guard !num.isEmpty else { continue }
+            let airline = item["airline"] as? [String: Any]
+            let airlineName = (airline?["name"] as? String) ?? num
+            let airlineIata = (airline?["iata"] as? String)?.uppercased()
+            let aircraft = item["aircraft"] as? [String: Any]
+            let acModel = (aircraft?["model"] as? String) ?? "—"
+            let reg = aircraft?["reg"] as? String
+
+            let ownMov = (mode == .departures ? item["departure"] : item["arrival"]) as? [String: Any]
+            let otherMov = (mode == .departures ? item["arrival"] : item["departure"]) as? [String: Any]
+            let otherAp = otherMov?["airport"] as? [String: Any]
+            let otherIata = (otherAp?["iata"] as? String ?? "---").uppercased()
+            let otherCity = AirportLookup.cityName(for: otherIata, fallback: otherAp?["name"] as? String)
+
+            let schedTime = ownMov?["scheduledTime"] as? [String: Any]
+            let utcStr = schedTime?["utc"] as? String ?? ""
+            let eventDate = utcFmt.date(from: utcStr)
+            let displayTime = eventDate.map { hhmmFmt.string(from: $0) } ?? "—"
+
+            let rawStatus = (item["status"] as? String ?? "Scheduled")
+            let isFuture = (eventDate ?? now) > now.addingTimeInterval(60)
+            let statusColor = rawStatus.lowercased().contains("delay") || rawStatus.lowercased().contains("cancel")
+                ? "red"
+                : (isFuture ? "amber" : "green")
+
+            out.append(AirportBoardFlight(
+                hex: "",
+                callsign: num,
+                iataFlight: num,
+                airlineName: airlineName,
+                airlineIata: airlineIata,
+                aircraftType: acModel,
+                aircraftDesc: acModel,
+                otherIata: otherIata,
+                otherCity: otherCity,
+                eventDate: eventDate,
+                displayTime: displayTime,
+                status: rawStatus,
+                statusColor: statusColor,
+                registration: reg,
+                isLive: false,
+                isScheduledOnly: isFuture,
+                altFt: nil,
+                gsKt: nil,
+                lat: nil,
+                lon: nil
+            ))
+        }
+        return out
     }
 
     // MARK: - Sub-Fetchers (FlightAware, HexDB, NOAA, Open-Meteo, Planespotters, Wikimedia)
