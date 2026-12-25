@@ -342,21 +342,22 @@ actor AviationAPIService {
         return result
     }
 
-    func fetchAircraftByHex(_ hex: String) async -> Aircraft? {
+    func fetchAircraftByHex(_ hex: String, forceFresh: Bool = false) async -> Aircraft? {
         let clean = hex.trimmingCharacters(in: .whitespaces).lowercased()
         guard !clean.isEmpty else { return nil }
         let key = "hex:\(clean)"
-        if let cached: Aircraft = getCached(key) { return cached }
+        if !forceFresh, let cached: Aircraft = getCached(key) { return cached }
 
         await paceAdsbFeed()
         let urls = [
             "https://opendata.adsb.fi/api/v3/icao/\(clean)",
-            "https://api.adsb.lol/v2/hex/\(clean)"
+            "https://api.adsb.lol/v2/hex/\(clean)",
+            "https://api.airplanes.live/v2/hex/\(clean)"
         ]
         for url in urls {
-            if let obj = try? await fetchJSONObject(urlString: url, timeout: 6.0),
+            if let obj = try? await fetchJSONObject(urlString: url, timeout: 6.5),
                let first = Self.parseReadsbAircraft(from: obj).first {
-                setCached(key, value: first, ttl: 3.0)
+                setCached(key, value: first, ttl: 2.5)
                 return first
             }
         }

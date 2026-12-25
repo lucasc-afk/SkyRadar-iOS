@@ -1,8 +1,8 @@
 import Foundation
 import ActivityKit
 
-/// Persisted route/flight context so background refresh (BGAppRefreshTask / background location wake)
-/// can recompute Live Activity telemetry, detect landing, and auto-end even after app relaunch.
+/// Persisted route/flight context so background refresh (Timer + Location Keep-Alive / BGAppRefreshTask)
+/// can recompute Live Activity telemetry, enforce monotonic Landed state machine, and prevent countdown jitter.
 private struct PinnedActivityContext: Codable {
     let hex: String
     var callsignIcao: String
@@ -26,11 +26,12 @@ private struct PinnedActivityContext: Codable {
     var flightStatus: String?
     var wasAirborne: Bool
     var lastKnownAltFt: Double
+    var hasLandedLocked: Bool
     var landedAt: Date?
 }
 
-private let pinnedActivityContextStorageKey = "skyradar_pinned_activity_ctx_v4"
-private let liveActivityStaleWindowSeconds: TimeInterval = 120
+private let pinnedActivityContextStorageKey = "skyradar_pinned_activity_ctx_v5"
+private let liveActivityStaleWindowSeconds: TimeInterval = 45
 private let postLandingAutoDismissSeconds: TimeInterval = 180 // Auto-dismiss 3 min after landing
 
 @MainActor
@@ -174,8 +175,8 @@ final class LiveActivityManager: ObservableObject {
         }
     }
 
-    /// Called when ADS-B signal disappears (e.g. aircraft landed and shut off transponder at gate)
-    /// or ETA buffer has elapsed — cleanly transitions Live Activity to "Landed" and schedules auto-end.
+    /// Called when ADS-B signal disappears (transponder turned off at gate after landing)
+    /// or ETA buffer has elapsed — locks Landed state and schedules automatic dismissal.
     func handlePinnedAircraftMissing(units: UnitSettingsSnapshot) {
         guard let hexLower = pinnedHex?.lowercased(),
               let saved = Self.loadSavedContext(),
@@ -184,13 +185,13 @@ final class LiveActivityManager: ObservableObject {
         let now = Date()
         let pastEtaBuffer: Bool = {
             if let eta = saved.etaDate {
-                return now >= eta.addingTimeInterval(180) // 3 min past ETA
+                return now >= eta.addingTimeInterval(120) // 2 min past ETA
             }
             return false
         }()
         let wasLowOnApproach = saved.wasAirborne && saved.lastKnownAltFt < 4000
 
-        guard pastEtaBuffer || wasLowOnApproach else { return }
+        guard saved.hasLandedLocked || pastEtaBuffer || wasLowOnApproach else { return }
 
         let activeList = Activity<FlightActivityAttributes>.activities.filter {
             $0.activityState == .active && $0.attributes.hex.lowercased() == hexLower
@@ -243,7 +244,7 @@ final class LiveActivityManager: ObservableObject {
         let savedCtx = loadSavedContext()
         let matchingSaved = (savedCtx?.hex.lowercased() == hexLower) ? savedCtx : nil
 
-        if let liveAc = await AviationAPIService.shared.fetchAircraftByHex(hexLower) {
+        if let liveAc = await AviationAPIService.shared.fetchAircraftByHex(hexLower, forceFresh: true) {
             let (state, ctx, shouldScheduleEnd) = buildStateAndContext(
                 aircraft: liveAc,
                 details: nil,
@@ -268,12 +269,11 @@ final class LiveActivityManager: ObservableObject {
             return true
         }
 
-        // Signal lost (transponder off after landing) — check ETA buffer or low-approach transition
         if let saved = matchingSaved {
             let now = Date()
-            let pastEta = saved.etaDate.map { now >= $0.addingTimeInterval(180) } ?? false
+            let pastEta = saved.etaDate.map { now >= $0.addingTimeInterval(120) } ?? false
             let lowApproach = saved.wasAirborne && saved.lastKnownAltFt < 4000
-            if pastEta || lowApproach {
+            if saved.hasLandedLocked || pastEta || lowApproach {
                 let landedState = buildLandedState(from: saved, units: units)
                 clearSavedContext()
                 let content = ActivityContent(state: landedState, staleDate: nil)
@@ -286,13 +286,14 @@ final class LiveActivityManager: ObservableObject {
         return false
     }
 
-    // MARK: - State & Context Builders
+    // MARK: - State & Context Builders (Monotonic Landing State Machine + 30s Anti-Jitter)
 
     nonisolated private static func buildLandedState(
         from ctx: PinnedActivityContext,
         units: UnitSettingsSnapshot
     ) -> FlightActivityAttributes.ContentState {
         let now = Date()
+        let zeroAlt = (units.altitude == .m) ? "0 m" : "0 ft"
         return FlightActivityAttributes.ContentState(
             callsignIcao: ctx.callsignIcao,
             callsignIata: ctx.callsignIata,
@@ -309,10 +310,10 @@ final class LiveActivityManager: ObservableObject {
             destinationGateBelt: ctx.destinationGateBelt,
             progress: 1.0,
             departureDate: ctx.departureDate,
-            etaText: UnitFormatter.formatTime(now, units: units, timezoneId: ctx.destTimezone),
+            etaText: UnitFormatter.formatTime(ctx.landedAt ?? now, units: units, timezoneId: ctx.destTimezone),
             etaDate: nil,
-            remainingDistanceText: "已抵達",
-            altitudeText: "GND",
+            remainingDistanceText: "已降落 · 滑行中",
+            altitudeText: zeroAlt,
             speedText: UnitFormatter.formatSpeed(0, units: units),
             verticalSpeedText: "0 \(units.verticalSpeed.rawValue)",
             headingText: "—",
@@ -396,55 +397,67 @@ final class LiveActivityManager: ObservableObject {
         )
 
         let now = Date()
-        // Single Source of Truth: dynamically compute ETA from live remainingDistance / groundSpeed while airborne;
-        // only fall back to static API ETA when on ground or live ground speed / coordinates are unavailable.
-        let rawEta = GeoUtils.liveEstimatedArrivalDate(
-            isOnGround: aircraft.isOnGround,
-            progress: progress,
-            apiEstimated: details?.times?.arrEstimated,
-            apiScheduled: details?.times?.arrScheduled,
-            fallbackEta: fallbackContext?.etaDate
-        )
+        let altFt = aircraft.numericAltitudeFt
+        let gsKt = aircraft.gsKt ?? 0
+        let remainingKm = progress.map { $0.remainingNm * 1.852 }
 
         let rawStatus = details?.flightStatus ?? fallbackContext?.flightStatus
         let statusSaysLanded = (rawStatus?.lowercased().contains("land") == true)
             || (rawStatus?.lowercased().contains("arrived") == true)
             || (rawStatus?.lowercased().contains("gate") == true)
 
-        let wasAirborne = (fallbackContext?.wasAirborne ?? false) || (!aircraft.isOnGround && aircraft.numericAltitudeFt > 300)
-        let nearDestGround = aircraft.isOnGround && (
-            wasAirborne
+        // Track whether this flight has ever been airborne (prevents pre-departure origin taxi from falsely triggering Landed)
+        let wasAirborne = (fallbackContext?.wasAirborne ?? false) || (!aircraft.isOnGround && altFt > 350 && gsKt > 75)
+        let nearDestination = (remainingKm != nil && remainingKm! < 15.0)
+        let approachingOrPastDest = wasAirborne || nearDestination || statusSaysLanded
+
+        // Strict Monotonic Landing State Machine — once Landed, NEVER flips back to Airborne!
+        // Conditions:
+        // 1. Already locked as Landed
+        // 2. API/ADS-B reports GND / on_ground == true (when airborne/near destination)
+        // 3. Altitude < 100 ft (< 30 m) AND speed < 55 kt (< 100 km/h) (when airborne/near destination)
+        // 4. Distance to destination < 1.5 km AND altitude < 262 ft (< 80 m)
+        let lowAndSlowTouchdown = (altFt < 100.0 && gsKt < 55.0)
+        let atRunwayThreshold = (remainingKm != nil && remainingKm! < 1.5 && altFt < 262.0)
+        let hasLanded = (fallbackContext?.hasLandedLocked == true)
             || statusSaysLanded
-            || (progress != nil && progress!.remainingNm < 12)
-            || (rawEta != nil && now >= rawEta!.addingTimeInterval(-900))
+            || (approachingOrPastDest && (aircraft.isOnGround || lowAndSlowTouchdown))
+            || atRunwayThreshold
+
+        // Single Source of Truth for live ETA with 30-second Anti-Jitter deadband while airborne
+        let candidateEta = GeoUtils.liveEstimatedArrivalDate(
+            isOnGround: aircraft.isOnGround || hasLanded,
+            progress: progress,
+            apiEstimated: details?.times?.arrEstimated,
+            apiScheduled: details?.times?.arrScheduled,
+            fallbackEta: fallbackContext?.etaDate
         )
-        let hasLanded = statusSaysLanded || nearDestGround
 
-        // True distance-based progress (traveledDistance / totalDistance)
-        let pct = hasLanded ? 1.0 : min(0.995, max(0.01, progress?.percent ?? 0.5))
-        let effectiveEtaDate: Date? = hasLanded ? nil : rawEta
-
-        let departureDate: Date? = {
-            if let actualDep = details?.times?.depActual ?? details?.times?.depScheduled ?? fallbackContext?.departureDate {
-                if let eta = effectiveEtaDate, eta > actualDep {
-                    return actualDep
+        let stabilizedEta: Date? = {
+            if hasLanded { return nil }
+            guard let cand = candidateEta else { return fallbackContext?.etaDate }
+            if let prev = fallbackContext?.etaDate, prev > now {
+                // Anti-Jitter: if new ETA differs from previous ETA by < 30s, keep previous ETA
+                // so iOS native countdown ticks smoothly without ever resetting backwards (e.g. 10s -> 35s).
+                if abs(cand.timeIntervalSince(prev)) < 30.0 {
+                    return prev
                 }
             }
-            if let eta = effectiveEtaDate, eta > now {
-                let remainingSec = eta.timeIntervalSince(now)
-                let clampedPct = min(0.95, max(0.05, pct))
-                let totalSec = remainingSec / (1.0 - clampedPct)
-                return eta.addingTimeInterval(-totalSec)
-            }
-            return nil
+            return cand
         }()
 
+        // True distance-based progress (traveledDistance / totalDistance), locked at 100% upon landing
+        let pct = hasLanded ? 1.0 : min(0.995, max(0.01, progress?.percent ?? 0.5))
+
+        let departureDate = details?.times?.depActual ?? details?.times?.depScheduled ?? fallbackContext?.departureDate
         let destTz = dest?.timezone ?? fallbackContext?.destTimezone
+        let landedTime = fallbackContext?.landedAt ?? details?.times?.arrActual ?? now
+
         let etaText: String = {
             if hasLanded {
-                return UnitFormatter.formatTime(details?.times?.arrActual ?? now, units: units, timezoneId: destTz)
+                return UnitFormatter.formatTime(landedTime, units: units, timezoneId: destTz)
             }
-            if let d = rawEta {
+            if let d = stabilizedEta {
                 return UnitFormatter.formatTime(d, units: units, timezoneId: destTz)
             }
             return "—"
@@ -481,6 +494,13 @@ final class LiveActivityManager: ObservableObject {
         let aircraftType = firstNonEmpty(aircraft.aircraftType, details?.aircraftType, fallbackContext?.aircraftType) ?? "—"
         let registration = firstNonEmpty(details?.airframe.registration, aircraft.registration, fallbackContext?.registration) ?? "—"
 
+        let altitudeDisplay: String = {
+            if hasLanded {
+                return (units.altitude == .m) ? "0 m" : "0 ft"
+            }
+            return UnitFormatter.formatAltitude(altFt: aircraft.altBaroFt ?? aircraft.altGeomFt, isGround: aircraft.isOnGround, units: units)
+        }()
+
         let state = FlightActivityAttributes.ContentState(
             callsignIcao: aircraft.displayCallsign,
             callsignIata: callsignIata,
@@ -498,11 +518,11 @@ final class LiveActivityManager: ObservableObject {
             progress: pct,
             departureDate: departureDate,
             etaText: etaText,
-            etaDate: effectiveEtaDate,
-            remainingDistanceText: hasLanded ? "已抵達" : UnitFormatter.formatDistance(nm: progress?.remainingNm, units: units),
-            altitudeText: UnitFormatter.formatAltitude(altFt: aircraft.altBaroFt ?? aircraft.altGeomFt, isGround: aircraft.isOnGround || hasLanded, units: units),
+            etaDate: stabilizedEta,
+            remainingDistanceText: hasLanded ? "已降落 · 滑行中" : UnitFormatter.formatDistance(nm: progress?.remainingNm, units: units),
+            altitudeText: altitudeDisplay,
             speedText: UnitFormatter.formatSpeed(aircraft.gsKt, units: units),
-            verticalSpeedText: UnitFormatter.formatVerticalSpeed(aircraft.verticalRateFpm, units: units),
+            verticalSpeedText: hasLanded ? "0 \(units.verticalSpeed.rawValue)" : UnitFormatter.formatVerticalSpeed(aircraft.verticalRateFpm, units: units),
             headingText: UnitFormatter.formatHeading(aircraft.effectiveHeading),
             updatedAt: now
         )
@@ -526,11 +546,12 @@ final class LiveActivityManager: ObservableObject {
             destLon: effectiveDest?.longitude,
             destTimezone: destTz,
             departureDate: departureDate,
-            etaDate: rawEta,
+            etaDate: stabilizedEta ?? candidateEta,
             flightStatus: rawStatus,
             wasAirborne: wasAirborne,
-            lastKnownAltFt: aircraft.numericAltitudeFt,
-            landedAt: hasLanded ? (fallbackContext?.landedAt ?? now) : nil
+            lastKnownAltFt: altFt,
+            hasLandedLocked: hasLanded,
+            landedAt: hasLanded ? landedTime : nil
         )
 
         return (state, ctx, hasLanded)

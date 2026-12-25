@@ -283,15 +283,15 @@ private struct LockScreenFlightBannerView: View {
                 }
             }
 
-            // 3. Compact ETA + Countdown + Remaining Distance / Freshness Strip (~20pt)
+            // 3. Compact ETA + Countdown (Removed Immediately When Landed) + Freshness Strip (~20pt)
             HStack(spacing: 5) {
                 HStack(spacing: 3) {
                     Image(systemName: isLanded ? "checkmark.circle.fill" : "clock.fill")
                         .font(.system(size: 9))
                         .foregroundColor(isLanded ? green : brandBlue)
-                    Text(isLanded ? "已於 \(state.etaText) 降落" : "ETA \(state.etaText)")
+                    Text(isLanded ? "已降落 · 滑行中 (\(state.etaText))" : "ETA \(state.etaText)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(textPrimary)
+                        .foregroundColor(isLanded ? green : textPrimary)
                         .lineLimit(1)
                 }
 
@@ -312,9 +312,13 @@ private struct LockScreenFlightBannerView: View {
                 Spacer(minLength: 2)
 
                 if isLanded {
-                    Text("即將結束")
-                        .font(.system(size: 8.5, weight: .bold))
+                    Text("Arrived")
+                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
                         .foregroundColor(green)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(green.opacity(0.14))
+                        .clipShape(Capsule())
                 } else if isStale {
                     Text("待更新")
                         .font(.system(size: 8.5, weight: .bold))
@@ -324,7 +328,7 @@ private struct LockScreenFlightBannerView: View {
                         .background(Color(red: 254/255, green: 243/255, blue: 199/255))
                         .clipShape(Capsule())
                 } else {
-                    HStack(spacing: 2.5) {
+                    HStack(spacing: 2) {
                         Text(state.remainingDistanceText)
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundColor(textSecondary)
@@ -332,11 +336,14 @@ private struct LockScreenFlightBannerView: View {
                         Text("·")
                             .font(.system(size: 9))
                             .foregroundColor(textSecondary)
+                        Text("Updated")
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundColor(textSecondary)
                         Text(state.updatedAt, style: .relative)
-                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                             .foregroundColor(textSecondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.72)
                     }
                 }
             }
