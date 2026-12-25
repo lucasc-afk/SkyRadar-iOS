@@ -539,7 +539,7 @@ actor AviationAPIService {
         async let noaaApTask = fetchNoaaAirportInfo(icao: icao)
         async let omWeatherTask = fetchUpperAirWeather(lat: airport.lat, lon: airport.lon, altFt: 0)
         async let photosTask = fetchAirportWikimediaPhotos(icao: icao)
-        async let faSchedTask = fetchFlightAwareAirportSchedules(icao: icao)
+        async let faSchedTask = fetchFlightAwareAirportSchedules(icao: icao, timezoneId: airport.timezone)
         async let fr24ZoneTask = fetchFR24Zone(lat: airport.lat, lon: airport.lon, radiusNm: 220)
         async let adsbNearTask = fetchNearAirportAdsb(lat: airport.lat, lon: airport.lon)
 
@@ -595,6 +595,7 @@ actor AviationAPIService {
                 aircraftDesc: row.aircraftDesc,
                 otherIata: row.otherIata,
                 otherCity: row.otherCity,
+                eventDate: row.eventDate,
                 displayTime: row.displayTime,
                 status: row.status,
                 statusColor: row.statusColor,
@@ -624,10 +625,12 @@ actor AviationAPIService {
         }
 
         // Supplement with live FR24 airborne departures/arrivals
+        let nowDate = Date()
         let localTimeFmt = DateFormatter()
+        localTimeFmt.locale = Locale(identifier: "en_US_POSIX")
         localTimeFmt.dateFormat = "HH:mm"
         localTimeFmt.timeZone = TimeZone(identifier: airport.timezone) ?? .current
-        let nowLocalStr = localTimeFmt.string(from: Date())
+        let nowLocalStr = localTimeFmt.string(from: nowDate)
 
         for f in fr24Zone.list {
             let cs = f.callsign.isEmpty ? (f.iataFlight.isEmpty ? f.hex.uppercased() : f.iataFlight) : f.callsign
@@ -642,6 +645,7 @@ actor AviationAPIService {
                     aircraftDesc: "",
                     otherIata: f.destIata.isEmpty ? "---" : f.destIata,
                     otherCity: f.destIata.isEmpty ? "Destination" : f.destIata,
+                    eventDate: nowDate,
                     displayTime: nowLocalStr,
                     status: f.onGround ? "Taxiing" : "Departed",
                     statusColor: "green",
@@ -664,6 +668,7 @@ actor AviationAPIService {
                     aircraftDesc: "",
                     otherIata: f.originIata.isEmpty ? "---" : f.originIata,
                     otherCity: f.originIata.isEmpty ? "Origin" : f.originIata,
+                    eventDate: nowDate,
                     displayTime: nowLocalStr,
                     status: f.onGround ? "Landed" : "Estimated",
                     statusColor: "green",
@@ -675,6 +680,14 @@ actor AviationAPIService {
                     lon: f.lon
                 ))
             }
+        }
+
+        // Sort strictly by real Date / Unix timestamp (never by formatted time string)
+        departures.sort {
+            ($0.eventDate ?? .distantFuture).timeIntervalSince1970 < ($1.eventDate ?? .distantFuture).timeIntervalSince1970
+        }
+        arrivals.sort {
+            ($0.eventDate ?? .distantFuture).timeIntervalSince1970 < ($1.eventDate ?? .distantFuture).timeIntervalSince1970
         }
 
         // Real On-Ground ADS-B Aircraft within 4.5 nm of airport
@@ -1267,6 +1280,7 @@ actor AviationAPIService {
         let aircraftDesc: String
         let otherIata: String
         let otherCity: String
+        let eventDate: Date?
         let displayTime: String
         let status: String
         let statusColor: String
@@ -1278,7 +1292,7 @@ actor AviationAPIService {
         let arrivals: [ParsedAirportRow]
     }
 
-    private func fetchFlightAwareAirportSchedules(icao: String) async -> ParsedFASchedules? {
+    private func fetchFlightAwareAirportSchedules(icao: String, timezoneId: String) async -> ParsedFASchedules? {
         let url = "https://www.flightaware.com/live/airport/\(icao)"
         guard let (data, status) = try? await fetchData(urlString: url, browserHeaders: true, timeout: 8.5),
               status == 200,
@@ -1346,28 +1360,36 @@ actor AviationAPIService {
                 let isEstDep = col3.lowercased().contains("<i>")
                 let isEstArr = col5.lowercased().contains("<i>")
 
-                let depHHMM = Self.firstRegexGroup(in: depText, pattern: "(\\d{2}:\\d{2})")
-                let arrHHMM = Self.firstRegexGroup(in: arrText, pattern: "(\\d{2}:\\d{2})")
+                let localFmt = DateFormatter()
+                localFmt.locale = Locale(identifier: "en_US_POSIX")
+                localFmt.timeZone = TimeZone(identifier: timezoneId) ?? .current
+                localFmt.dateFormat = "HH:mm"
 
+                let eventDate: Date?
                 let displayTime: String
                 let status: String
                 let statusColor: String
 
                 switch sectionName {
                 case "departures":
-                    displayTime = depHHMM ?? (depText.isEmpty ? "—" : depText)
+                    eventDate = Self.parseFlightAwareLocalTime(depText, timezoneId: timezoneId, isFutureHint: false)
+                    displayTime = eventDate.map { localFmt.string(from: $0) } ?? (depText.isEmpty ? "—" : depText)
                     status = isDelayed ? "Delayed" : (isEstDep ? "Estimated" : "Departed")
                     statusColor = isDelayed ? "red" : "green"
                 case "scheduled":
-                    displayTime = depHHMM ?? (depText.isEmpty ? "—" : depText)
+                    eventDate = Self.parseFlightAwareLocalTime(depText, timezoneId: timezoneId, isFutureHint: true)
+                    displayTime = eventDate.map { localFmt.string(from: $0) } ?? (depText.isEmpty ? "—" : depText)
                     status = isCancelled ? "Cancelled" : (isDelayed ? "Delayed" : "Scheduled")
                     statusColor = (isCancelled || isDelayed) ? "red" : "amber"
                 case "enroute":
-                    displayTime = arrHHMM ?? depHHMM ?? "—"
+                    eventDate = Self.parseFlightAwareLocalTime(arrText, timezoneId: timezoneId, isFutureHint: true)
+                        ?? Self.parseFlightAwareLocalTime(depText, timezoneId: timezoneId, isFutureHint: false)
+                    displayTime = eventDate.map { localFmt.string(from: $0) } ?? "—"
                     status = isDelayed ? "Delayed" : (isEstArr ? "Estimated" : "En Route")
                     statusColor = isDelayed ? "red" : "green"
                 default:
-                    displayTime = arrHHMM ?? (arrText.isEmpty ? "—" : arrText)
+                    eventDate = Self.parseFlightAwareLocalTime(arrText, timezoneId: timezoneId, isFutureHint: false)
+                    displayTime = eventDate.map { localFmt.string(from: $0) } ?? (arrText.isEmpty ? "—" : arrText)
                     status = "Landed"
                     statusColor = "green"
                 }
@@ -1381,6 +1403,7 @@ actor AviationAPIService {
                     aircraftDesc: acDesc,
                     otherIata: otherIata,
                     otherCity: city,
+                    eventDate: eventDate,
                     displayTime: displayTime,
                     status: status,
                     statusColor: statusColor
@@ -1392,6 +1415,91 @@ actor AviationAPIService {
         let departures = parseSection("departures") + parseSection("scheduled")
         let arrivals = parseSection("enroute") + parseSection("arrivals")
         return ParsedFASchedules(disruptions: disruptions, departures: departures, arrivals: arrivals)
+    }
+
+    /// Parses FlightAware 12-hour/24-hour local strings (e.g., "04:08p AEDT", "12:15a AEDT", "Sat 06:30a AEDT", "16:20")
+    /// into an exact Date in the airport's IANA TimeZone (supporting DST like Australia/Sydney AEDT automatically).
+    private static func parseFlightAwareLocalTime(
+        _ text: String,
+        timezoneId: String,
+        referenceDate: Date = Date(),
+        isFutureHint: Bool
+    ) -> Date? {
+        let pattern = "(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\s+)?(\\d{1,2}):(\\d{2})\\s*(am|pm|a|p)?(?![a-zA-Z])"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let nsText = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: nsText.length)) else {
+            return nil
+        }
+
+        let weekdayStr: String? = (match.range(at: 1).location != NSNotFound)
+            ? nsText.substring(with: match.range(at: 1)).lowercased()
+            : nil
+        guard let rawHour = Int(nsText.substring(with: match.range(at: 2))),
+              let minute = Int(nsText.substring(with: match.range(at: 3))),
+              minute >= 0, minute < 60 else {
+            return nil
+        }
+        let meridiem: String? = (match.range(at: 4).location != NSNotFound)
+            ? nsText.substring(with: match.range(at: 4)).lowercased()
+            : nil
+
+        var hour24 = rawHour
+        if let m = meridiem {
+            if m.hasPrefix("p") {
+                hour24 = (rawHour == 12) ? 12 : (rawHour % 12) + 12
+            } else if m.hasPrefix("a") {
+                hour24 = (rawHour == 12) ? 0 : (rawHour % 12)
+            }
+        }
+        guard hour24 >= 0, hour24 <= 23 else { return nil }
+
+        let tz = TimeZone(identifier: timezoneId) ?? .current
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+
+        let weekdayMap: [String: Int] = [
+            "sun": 1, "mon": 2, "tue": 3, "wed": 4, "thu": 5, "fri": 6, "sat": 7
+        ]
+
+        var candidates: [Date] = []
+        for dayOffset in [-1, 0, 1] {
+            if let shifted = cal.date(byAdding: .day, value: dayOffset, to: referenceDate) {
+                var comps = cal.dateComponents([.year, .month, .day], from: shifted)
+                comps.hour = hour24
+                comps.minute = minute
+                comps.second = 0
+                comps.timeZone = tz
+                if let candidate = cal.date(from: comps) {
+                    candidates.append(candidate)
+                }
+            }
+        }
+        guard !candidates.isEmpty else { return nil }
+
+        if let wdKey = weekdayStr, let targetWd = weekdayMap[wdKey] {
+            if let exact = candidates.first(where: { cal.component(.weekday, from: $0) == targetWd }) {
+                return exact
+            }
+        }
+
+        // Disambiguate midnight wraparound relative to current airport time
+        let grace: TimeInterval = 45 * 60
+        if isFutureHint {
+            let upcoming = candidates.filter { $0.timeIntervalSince(referenceDate) >= -grace }
+            if let best = upcoming.min(by: { abs($0.timeIntervalSince(referenceDate)) < abs($1.timeIntervalSince(referenceDate)) }) {
+                return best
+            }
+        } else {
+            let recent = candidates.filter { $0.timeIntervalSince(referenceDate) <= grace }
+            if let best = recent.min(by: { abs($0.timeIntervalSince(referenceDate)) < abs($1.timeIntervalSince(referenceDate)) }) {
+                return best
+            }
+        }
+
+        return candidates.min(by: { abs($0.timeIntervalSince(referenceDate)) < abs($1.timeIntervalSince(referenceDate)) })
     }
 
     // MARK: - Parsing Utilities

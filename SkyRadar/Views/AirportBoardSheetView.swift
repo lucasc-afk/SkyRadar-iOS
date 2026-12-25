@@ -470,10 +470,11 @@ struct AirportBoardSheetView: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(row.displayTime)
+                                        Text(row.eventDate.map { UnitFormatter.formatTime($0, units: units, timezoneId: airport.timezone) } ?? row.displayTime)
                                             .font(.system(size: 13, weight: .black, design: .monospaced))
                                             .foregroundColor(FR24Theme.textPrimary)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
                                         HStack(spacing: 4) {
                                             Circle()
                                                 .fill(row.statusColor == "red" ? FR24Theme.red : (row.statusColor == "green" ? FR24Theme.green : Color(hex: 0xF59E0B)))

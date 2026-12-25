@@ -76,7 +76,8 @@ enum UnitFormatter {
     static func formatTime(_ date: Date?, units: UnitSettingsSnapshot, timezoneId: String? = nil) -> String {
         guard let date else { return "—" }
         let df = DateFormatter()
-        df.locale = Locale(identifier: units.timeFormat == .h12 ? "en_US_POSIX" : "en_GB")
+        // Use en_US_POSIX so iOS device 12h/24h regional settings never override explicit HH:mm
+        df.locale = Locale(identifier: "en_US_POSIX")
         if units.timeFormat == .utc {
             df.timeZone = TimeZone(secondsFromGMT: 0)
             df.dateFormat = "HH:mm'Z'"
