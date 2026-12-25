@@ -31,18 +31,20 @@ final class AirportPinAnnotation: NSObject, MKAnnotation {
 
 final class RouteEndpointAnnotation: NSObject, MKAnnotation {
     let iata: String
+    let city: String
     let isOrigin: Bool
     let coordinate: CLLocationCoordinate2D
 
-    init(iata: String, isOrigin: Bool, coordinate: CLLocationCoordinate2D) {
+    init(iata: String, city: String, isOrigin: Bool, coordinate: CLLocationCoordinate2D) {
         self.iata = iata
+        self.city = city
         self.isOrigin = isOrigin
         self.coordinate = coordinate
     }
 }
 
 final class StyledPolyline: MKPolyline {
-    var strokeColor: UIColor = FR24Theme.uiYellow
+    var strokeColor: UIColor = FR24Theme.uiBrandBlue
     var lineWidth: CGFloat = 2.8
     var isDashed: Bool = false
 }
@@ -53,7 +55,15 @@ final class AircraftAnnotationView: MKAnnotationView {
     static let reuseId = "AircraftAnnotationView"
 
     private let iconImageView = UIImageView()
-    private let labelPill = UILabel()
+    private let logoCardView = UIView()
+    private let logoImageView = UIImageView()
+
+    // Unified Flightradar24-style label pill (optionally shows mini airline logo inside!)
+    private let pillContainer = UIView()
+    private let pillLogoView = UIImageView()
+    private let pillLabel = UILabel()
+
+    private var currentHex: String = ""
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -64,74 +74,174 @@ final class AircraftAnnotationView: MKAnnotationView {
         iconImageView.contentMode = .center
         addSubview(iconImageView)
 
-        labelPill.font = .monospacedSystemFont(ofSize: 9.5, weight: .bold)
-        labelPill.textAlignment = .center
-        labelPill.layer.cornerRadius = 4
-        labelPill.layer.masksToBounds = true
-        labelPill.layer.borderWidth = 0.8
-        addSubview(labelPill)
+        // Airline Logo Mode Card
+        logoCardView.backgroundColor = .white
+        logoCardView.layer.cornerRadius = 8
+        logoCardView.layer.borderWidth = 1.4
+        logoCardView.layer.shadowColor = UIColor.black.cgColor
+        logoCardView.layer.shadowOpacity = 0.22
+        logoCardView.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+        logoCardView.layer.shadowRadius = 3
+        addSubview(logoCardView)
+
+        logoImageView.contentMode = .scaleAspectFit
+        logoImageView.layer.cornerRadius = 5
+        logoImageView.clipsToBounds = true
+        logoCardView.addSubview(logoImageView)
+
+        // Label Pill (clean Pure White light style or accent for selected/emergency)
+        pillContainer.layer.cornerRadius = 6
+        pillContainer.layer.borderWidth = 0.9
+        pillContainer.layer.shadowColor = UIColor.black.cgColor
+        pillContainer.layer.shadowOpacity = 0.16
+        pillContainer.layer.shadowOffset = CGSize(width: 0, height: 1)
+        pillContainer.layer.shadowRadius = 2.2
+        addSubview(pillContainer)
+
+        pillLogoView.contentMode = .scaleAspectFit
+        pillLogoView.layer.cornerRadius = 3
+        pillLogoView.clipsToBounds = true
+        pillContainer.addSubview(pillLogoView)
+
+        pillLabel.font = .monospacedSystemFont(ofSize: 9.5, weight: .bold)
+        pillLabel.textAlignment = .left
+        pillContainer.addSubview(pillLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        currentHex = ""
+        iconImageView.transform = .identity
+        logoImageView.image = nil
+        pillLogoView.image = nil
+    }
 
     func configure(
         aircraft: Aircraft,
         heading: Double,
         colorMode: ColorModeOption,
+        markerStyle: MapMarkerStyleOption,
         isSelected: Bool,
         showLabels: Bool,
         units: UnitSettingsSnapshot
     ) {
-        let img = AircraftRenderer.aircraftImage(for: aircraft, colorMode: colorMode, isSelected: isSelected)
-        iconImageView.image = img
-        iconImageView.bounds = CGRect(origin: .zero, size: img.size)
-        iconImageView.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        iconImageView.transform = CGAffineTransform(rotationAngle: CGFloat(heading * .pi / 180.0))
+        currentHex = aircraft.hex
+        let airlineCode = AirlineLogoCache.shared.airlineCode(for: aircraft)
 
-        let showPill = showLabels || isSelected || aircraft.isEmergency || aircraft.isMilitary
-        labelPill.isHidden = !showPill
+        let topViewSize: CGSize
+        switch markerStyle {
+        case .airlineLogo:
+            iconImageView.isHidden = true
+            logoCardView.isHidden = false
+            let cardDim: CGFloat = isSelected ? 34 : 28
+            topViewSize = CGSize(width: cardDim, height: cardDim)
+            logoCardView.bounds = CGRect(origin: .zero, size: topViewSize)
+            logoCardView.layer.borderColor = (
+                aircraft.isEmergency ? UIColor.systemRed :
+                isSelected ? FR24Theme.uiBrandBlue :
+                aircraft.isMilitary ? FR24Theme.uiMilitary :
+                UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1)
+            ).cgColor
+            logoImageView.frame = CGRect(x: 3, y: 3, width: cardDim - 6, height: cardDim - 6)
+            applyLogo(code: airlineCode, to: logoImageView, aircraft: aircraft, badgeSize: cardDim - 6)
+
+        case .silhouette, .fullLabel:
+            logoCardView.isHidden = true
+            iconImageView.isHidden = false
+            let img = AircraftRenderer.aircraftImage(for: aircraft, colorMode: colorMode, isSelected: isSelected)
+            iconImageView.image = img
+            iconImageView.bounds = CGRect(origin: .zero, size: img.size)
+            iconImageView.transform = CGAffineTransform(rotationAngle: CGFloat(heading * .pi / 180.0))
+            topViewSize = img.size
+        }
+
+        let showPill = (markerStyle == .fullLabel) || showLabels || isSelected || aircraft.isEmergency || aircraft.isMilitary
+        pillContainer.isHidden = !showPill
 
         if showPill {
             let cs = aircraft.displayPrimaryIdent
-            let alt = UnitFormatter.formatAltitudeShort(altFt: aircraft.altBaroFt ?? aircraft.altGeomFt, isGround: aircraft.isOnGround, units: units)
-            if aircraft.isEmergency {
-                labelPill.text = " ⚠ \(aircraft.squawk ?? "EMRG") \(cs) "
-                labelPill.backgroundColor = UIColor.systemRed
-                labelPill.textColor = .white
-                labelPill.layer.borderColor = UIColor.white.cgColor
-            } else if isSelected {
-                let routePart = (aircraft.fr24Origin != nil && aircraft.fr24Dest != nil) ? " \(aircraft.fr24Origin!)→\(aircraft.fr24Dest!)" : ""
-                labelPill.text = " \(cs)\(routePart) · \(alt) "
-                labelPill.backgroundColor = FR24Theme.uiRed
-                labelPill.textColor = .white
-                labelPill.layer.borderColor = UIColor.white.cgColor
-            } else if aircraft.isMilitary {
-                labelPill.text = " ★ \(cs) "
-                labelPill.backgroundColor = FR24Theme.uiMilitary
-                labelPill.textColor = .white
-                labelPill.layer.borderColor = UIColor.systemCyan.cgColor
-            } else {
-                labelPill.text = " \(cs) · \(alt) "
-                labelPill.backgroundColor = FR24Theme.uiCharcoal.withAlphaComponent(0.92)
-                labelPill.textColor = .white
-                labelPill.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
-            }
-            labelPill.sizeToFit()
-            let pillSize = CGSize(width: labelPill.bounds.width + 6, height: labelPill.bounds.height + 3)
-            let totalW = max(img.size.width, pillSize.width)
-            let totalH = img.size.height + pillSize.height + 4
-            bounds = CGRect(origin: .zero, size: CGSize(width: totalW, height: totalH))
-            iconImageView.center = CGPoint(x: totalW / 2, y: img.size.height / 2)
-            labelPill.frame = CGRect(
-                x: (totalW - pillSize.width) / 2,
-                y: img.size.height + 1,
-                width: pillSize.width,
-                height: pillSize.height
+            let alt = UnitFormatter.formatAltitudeShort(
+                altFt: aircraft.altBaroFt ?? aircraft.altGeomFt,
+                isGround: aircraft.isOnGround,
+                units: units
             )
-            centerOffset = CGPoint(x: 0, y: (totalH - img.size.height) / 2)
+            let includeMiniLogo = (markerStyle == .fullLabel) && !aircraft.isEmergency
+
+            if aircraft.isEmergency {
+                pillLabel.text = "⚠ \(aircraft.squawk ?? "EMRG") \(cs)"
+                pillContainer.backgroundColor = UIColor.systemRed
+                pillLabel.textColor = .white
+                pillContainer.layer.borderColor = UIColor.white.cgColor
+            } else if isSelected {
+                var routePart = ""
+                if let o = aircraft.fr24Origin, let d = aircraft.fr24Dest, !o.isEmpty, !d.isEmpty {
+                    routePart = " \(o)→\(d)"
+                }
+                pillLabel.text = "\(cs)\(routePart) · \(alt)"
+                pillContainer.backgroundColor = FR24Theme.uiBrandBlue
+                pillLabel.textColor = .white
+                pillContainer.layer.borderColor = UIColor.white.cgColor
+            } else if aircraft.isMilitary {
+                pillLabel.text = "★ \(cs) · \(alt)"
+                pillContainer.backgroundColor = FR24Theme.uiMilitary
+                pillLabel.textColor = .white
+                pillContainer.layer.borderColor = UIColor.white.cgColor
+            } else {
+                pillLabel.text = "\(cs) · \(alt)"
+                pillContainer.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+                pillLabel.textColor = FR24Theme.uiCharcoal
+                pillContainer.layer.borderColor = UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1).cgColor
+            }
+
+            pillLabel.sizeToFit()
+            let logoDim: CGFloat = includeMiniLogo ? 14 : 0
+            let logoSpacing: CGFloat = includeMiniLogo ? 4 : 0
+            let hPad: CGFloat = 6
+            let vPad: CGFloat = 3
+            let pillW = hPad + logoDim + logoSpacing + pillLabel.bounds.width + hPad
+            let pillH = max(pillLabel.bounds.height + vPad * 2, includeMiniLogo ? 18 : 15)
+
+            if includeMiniLogo {
+                pillLogoView.isHidden = false
+                pillLogoView.frame = CGRect(x: hPad, y: (pillH - logoDim) / 2, width: logoDim, height: logoDim)
+                applyLogo(code: airlineCode, to: pillLogoView, aircraft: aircraft, badgeSize: logoDim)
+            } else {
+                pillLogoView.isHidden = true
+            }
+
+            pillLabel.frame = CGRect(
+                x: hPad + logoDim + logoSpacing,
+                y: (pillH - pillLabel.bounds.height) / 2,
+                width: pillLabel.bounds.width,
+                height: pillLabel.bounds.height
+            )
+
+            let totalW = max(topViewSize.width, pillW)
+            let totalH = topViewSize.height + pillH + 4
+            bounds = CGRect(origin: .zero, size: CGSize(width: totalW, height: totalH))
+
+            if markerStyle == .airlineLogo {
+                logoCardView.center = CGPoint(x: totalW / 2, y: topViewSize.height / 2)
+            } else {
+                iconImageView.center = CGPoint(x: totalW / 2, y: topViewSize.height / 2)
+            }
+
+            pillContainer.frame = CGRect(
+                x: (totalW - pillW) / 2,
+                y: topViewSize.height + 2,
+                width: pillW,
+                height: pillH
+            )
+            centerOffset = CGPoint(x: 0, y: (totalH - topViewSize.height) / 2)
         } else {
-            bounds = CGRect(origin: .zero, size: img.size)
-            iconImageView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            bounds = CGRect(origin: .zero, size: topViewSize)
+            if markerStyle == .airlineLogo {
+                logoCardView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            } else {
+                iconImageView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            }
             centerOffset = .zero
         }
 
@@ -150,7 +260,26 @@ final class AircraftAnnotationView: MKAnnotationView {
         }
     }
 
+    private func applyLogo(code: String, to imageView: UIImageView, aircraft: Aircraft, badgeSize: CGFloat) {
+        if let cached = AirlineLogoCache.shared.cachedLogo(for: code) {
+            imageView.image = cached
+            return
+        }
+        imageView.image = AirlineLogoCache.shared.monogramImage(
+            for: code,
+            isMilitary: aircraft.isMilitary,
+            isEmergency: aircraft.isEmergency,
+            size: badgeSize
+        )
+        let expectedHex = aircraft.hex
+        AirlineLogoCache.shared.fetchLogoIfNeeded(for: code) { [weak self, weak imageView] downloaded in
+            guard let self, let imageView, let downloaded, self.currentHex == expectedHex else { return }
+            imageView.image = downloaded
+        }
+    }
+
     func updateHeading(_ heading: Double) {
+        guard !iconImageView.isHidden else { return }
         iconImageView.transform = CGAffineTransform(rotationAngle: CGFloat(heading * .pi / 180.0))
     }
 }
@@ -171,7 +300,7 @@ final class AirportPinAnnotationView: MKAnnotationView {
         badgeCircle.font = .systemFont(ofSize: 10, weight: .black)
         badgeCircle.textAlignment = .center
         badgeCircle.textColor = .white
-        badgeCircle.backgroundColor = UIColor(red: 37/255, green: 99/255, blue: 235/255, alpha: 1)
+        badgeCircle.backgroundColor = FR24Theme.uiBrandBlue
         badgeCircle.layer.cornerRadius = 10
         badgeCircle.layer.masksToBounds = true
         badgeCircle.layer.borderWidth = 1.8
@@ -181,16 +310,16 @@ final class AirportPinAnnotationView: MKAnnotationView {
 
         codePill.font = .monospacedSystemFont(ofSize: 9.5, weight: .heavy)
         codePill.textAlignment = .center
-        codePill.textColor = UIColor(red: 250/255, green: 204/255, blue: 21/255, alpha: 1)
-        codePill.backgroundColor = FR24Theme.uiCharcoal
-        codePill.layer.cornerRadius = 4
+        codePill.textColor = FR24Theme.uiCharcoal
+        codePill.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+        codePill.layer.cornerRadius = 5
         codePill.layer.masksToBounds = true
-        codePill.layer.borderWidth = 0.8
-        codePill.layer.borderColor = UIColor(red: 96/255, green: 165/255, blue: 250/255, alpha: 1).cgColor
-        codePill.frame = CGRect(x: 3, y: 22, width: 36, height: 14)
+        codePill.layer.borderWidth = 1.0
+        codePill.layer.borderColor = FR24Theme.uiBrandBlue.withAlphaComponent(0.65).cgColor
+        codePill.frame = CGRect(x: 3, y: 22, width: 36, height: 15)
         addSubview(codePill)
 
-        bounds = CGRect(x: 0, y: 0, width: 42, height: 38)
+        bounds = CGRect(x: 0, y: 0, width: 42, height: 39)
         centerOffset = CGPoint(x: 0, y: 8)
     }
 
@@ -211,6 +340,7 @@ struct RadarMapView: UIViewRepresentable {
     let historicalTrack: [HistoricalTrackPoint]
     let mapStyle: MapStyleOption
     let colorMode: ColorModeOption
+    let markerStyle: MapMarkerStyleOption
     let showLabels: Bool
     let units: UnitSettingsSnapshot
     let cameraRequest: MapCameraRequest?
@@ -235,18 +365,15 @@ struct RadarMapView: UIViewRepresentable {
         mapView.register(AircraftAnnotationView.self, forAnnotationViewWithReuseIdentifier: AircraftAnnotationView.reuseId)
         mapView.register(AirportPinAnnotationView.self, forAnnotationViewWithReuseIdentifier: AirportPinAnnotationView.reuseId)
 
-        // Default Sydney Kingsford Smith Airport (SYD)
         let startRegion = MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: -33.9461, longitude: 151.1772),
             span: MKCoordinateSpan(latitudeDelta: 1.6, longitudeDelta: 1.6)
         )
         mapView.setRegion(startRegion, animated: false)
 
-        // Add clickable major airport pins
         let airportPins = MajorAirportPin.catalog.map { AirportPinAnnotation(airport: $0) }
         mapView.addAnnotations(airportPins)
 
-        // Tap on empty map deselects current aircraft
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleBackgroundTap(_:)))
         tap.cancelsTouchesInView = false
         mapView.addGestureRecognizer(tap)
@@ -264,6 +391,7 @@ struct RadarMapView: UIViewRepresentable {
             aircraft,
             selectedHex: selectedHex,
             colorMode: colorMode,
+            markerStyle: markerStyle,
             showLabels: showLabels,
             units: units,
             on: mapView
@@ -378,6 +506,7 @@ struct RadarMapView: UIViewRepresentable {
             _ aircraft: [Aircraft],
             selectedHex: String?,
             colorMode: ColorModeOption,
+            markerStyle: MapMarkerStyleOption,
             showLabels: Bool,
             units: UnitSettingsSnapshot,
             on mapView: MKMapView
@@ -432,6 +561,7 @@ struct RadarMapView: UIViewRepresentable {
                             aircraft: ac,
                             heading: m.displayTrack,
                             colorMode: colorMode,
+                            markerStyle: markerStyle,
                             isSelected: ac.hex == selectedHex,
                             showLabels: showLabels,
                             units: units
@@ -477,11 +607,12 @@ struct RadarMapView: UIViewRepresentable {
                 if historicalTrack.count < 3 {
                     let pts = GeoUtils.greatCircleCoordinates(from: origCoord, to: selectedAc.coordinate, segments: 36)
                     let line = StyledPolyline(coordinates: pts, count: pts.count)
-                    line.strokeColor = FR24Theme.uiYellow
-                    line.lineWidth = 2.5
+                    line.strokeColor = FR24Theme.uiBrandBlue
+                    line.lineWidth = 2.8
                     newOverlays.append(line)
                 }
-                let pin = RouteEndpointAnnotation(iata: orig.iata, isOrigin: true, coordinate: origCoord)
+                let city = AirportLookup.cityName(for: orig.iata, fallback: orig.city)
+                let pin = RouteEndpointAnnotation(iata: orig.iata, city: city, isOrigin: true, coordinate: origCoord)
                 endpointAnnotations.append(pin)
                 mapView.addAnnotation(pin)
             }
@@ -490,18 +621,19 @@ struct RadarMapView: UIViewRepresentable {
                 let pts = GeoUtils.greatCircleCoordinates(from: selectedAc.coordinate, to: destCoord, segments: 36)
                 let line = StyledPolyline(coordinates: pts, count: pts.count)
                 line.strokeColor = UIColor.systemSlateGrayCompat
-                line.lineWidth = 2.0
+                line.lineWidth = 2.2
                 line.isDashed = true
                 newOverlays.append(line)
 
-                let pin = RouteEndpointAnnotation(iata: dest.iata, isOrigin: false, coordinate: destCoord)
+                let city = AirportLookup.cityName(for: dest.iata, fallback: dest.city)
+                let pin = RouteEndpointAnnotation(iata: dest.iata, city: city, isOrigin: false, coordinate: destCoord)
                 endpointAnnotations.append(pin)
                 mapView.addAnnotation(pin)
             }
 
-            // Historical altitude-colored trail
+            // Historical altitude-colored Flight Trail
             if historicalTrack.count >= 2 {
-                let step = max(1, historicalTrack.count / 50)
+                let step = max(1, historicalTrack.count / 55)
                 var idx = step
                 while idx < historicalTrack.count {
                     let prev = historicalTrack[idx - step]
@@ -512,7 +644,7 @@ struct RadarMapView: UIViewRepresentable {
                     ]
                     let seg = StyledPolyline(coordinates: &coords, count: 2)
                     seg.strokeColor = GeoUtils.altitudeUIColor(altFt: curr.altFt)
-                    seg.lineWidth = 3.2
+                    seg.lineWidth = 3.4
                     newOverlays.append(seg)
                     idx += step
                 }
@@ -529,7 +661,7 @@ struct RadarMapView: UIViewRepresentable {
                     ]
                     let seg = StyledPolyline(coordinates: &coords, count: 2)
                     seg.strokeColor = GeoUtils.altitudeUIColor(altFt: curr.altFt)
-                    seg.lineWidth = 3.6
+                    seg.lineWidth = 3.8
                     newOverlays.append(seg)
                 }
             }
@@ -585,7 +717,6 @@ struct RadarMapView: UIViewRepresentable {
         @objc func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
             guard let mapView else { return }
             let pt = gesture.location(in: mapView)
-            // Ignore tap if it landed on any annotation view
             for ann in mapView.annotations {
                 if let view = mapView.view(for: ann), view.frame.insetBy(dx: -8, dy: -8).contains(pt) {
                     return
@@ -607,6 +738,7 @@ struct RadarMapView: UIViewRepresentable {
                     aircraft: acAnn.aircraft,
                     heading: acAnn.heading,
                     colorMode: parent.colorMode,
+                    markerStyle: parent.markerStyle,
                     isSelected: acAnn.hex == parent.selectedHex,
                     showLabels: parent.showLabels,
                     units: parent.units
@@ -626,17 +758,17 @@ struct RadarMapView: UIViewRepresentable {
                 view.annotation = epAnn
                 view.canShowCallout = false
                 let lbl = UILabel()
-                lbl.text = " \(epAnn.iata) "
-                lbl.font = .monospacedSystemFont(ofSize: 10, weight: .heavy)
-                lbl.textColor = epAnn.isOrigin ? FR24Theme.uiYellow : UIColor.systemCyan
-                lbl.backgroundColor = FR24Theme.uiCharcoal
-                lbl.layer.cornerRadius = 4
+                lbl.text = " \(epAnn.city) (\(epAnn.iata)) "
+                lbl.font = .systemFont(ofSize: 10, weight: .bold)
+                lbl.textColor = epAnn.isOrigin ? FR24Theme.uiBrandBlue : UIColor(red: 15/255, green: 118/255, blue: 110/255, alpha: 1)
+                lbl.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+                lbl.layer.cornerRadius = 6
                 lbl.layer.masksToBounds = true
-                lbl.layer.borderWidth = 1
-                lbl.layer.borderColor = (epAnn.isOrigin ? FR24Theme.uiYellow : UIColor.systemCyan).cgColor
+                lbl.layer.borderWidth = 1.2
+                lbl.layer.borderColor = (epAnn.isOrigin ? FR24Theme.uiBrandBlue : UIColor(red: 15/255, green: 118/255, blue: 110/255, alpha: 1)).cgColor
                 lbl.sizeToFit()
                 view.subviews.forEach { $0.removeFromSuperview() }
-                lbl.frame = CGRect(x: 0, y: 0, width: lbl.bounds.width + 6, height: lbl.bounds.height + 4)
+                lbl.frame = CGRect(x: 0, y: 0, width: lbl.bounds.width + 6, height: lbl.bounds.height + 5)
                 view.bounds = lbl.bounds
                 view.addSubview(lbl)
                 return view

@@ -23,6 +23,8 @@ struct FlightBottomSheetView: View {
     private var dest: AirportEndpoint? { details?.route?.destination }
     private var originIata: String { origin?.iata ?? aircraft.fr24Origin ?? "---" }
     private var destIata: String { dest?.iata ?? aircraft.fr24Dest ?? "---" }
+    private var originCityName: String { AirportLookup.cityName(for: originIata, fallback: origin?.city ?? origin?.name) }
+    private var destCityName: String { AirportLookup.cityName(for: destIata, fallback: dest?.city ?? dest?.name) }
     private var hasRoute: Bool { originIata != "---" || destIata != "---" }
 
     private var airlineName: String {
@@ -44,12 +46,12 @@ struct FlightBottomSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // FR24 Signature Deep Charcoal Header (#2A2C2E)
-            VStack(spacing: 6) {
+            // Pure White Minimalist Header
+            VStack(spacing: 7) {
                 Capsule()
-                    .fill(Color.white.opacity(0.3))
+                    .fill(Color(hex: 0xCBD5E1))
                     .frame(width: 38, height: 4)
-                    .padding(.top, 7)
+                    .padding(.top, 8)
 
                 if let emText = aircraft.emergencyBannerText {
                     HStack(spacing: 6) {
@@ -68,23 +70,23 @@ struct FlightBottomSheetView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
 
-                HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(aircraft.displayCallsign)
                                 .font(.system(size: 19, weight: .black, design: .monospaced))
-                                .foregroundColor(FR24Theme.yellow)
+                                .foregroundColor(FR24Theme.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
 
                             if let iata = details?.callsignIata ?? aircraft.fr24Iata,
                                !iata.isEmpty, iata != aircraft.displayCallsign {
                                 Text(iata)
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundColor(FR24Theme.yellow)
-                                    .padding(.horizontal, 5)
+                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(FR24Theme.brandBlue)
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(FR24Theme.yellow.opacity(0.2))
+                                    .background(FR24Theme.skyBg)
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
                                     .lineLimit(1)
                             }
@@ -92,10 +94,10 @@ struct FlightBottomSheetView: View {
                             if let t = aircraft.aircraftType, !t.isEmpty {
                                 Text(t)
                                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(FR24Theme.textSecondary)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
-                                    .background(Color.white.opacity(0.16))
+                                    .background(FR24Theme.surfaceSubtle)
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
                                     .lineLimit(1)
                             }
@@ -103,7 +105,7 @@ struct FlightBottomSheetView: View {
 
                         Text("\(airlineName)\(aircraft.registration.map { " · \($0)" } ?? "")")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(Color.white.opacity(0.78))
+                            .foregroundColor(FR24Theme.textSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
@@ -113,26 +115,26 @@ struct FlightBottomSheetView: View {
                     HStack(spacing: 5) {
                         headerIconButton(
                             systemName: isFavorite ? "star.fill" : "star",
-                            fg: isFavorite ? FR24Theme.yellow : .white,
-                            bg: isFavorite ? FR24Theme.yellow.opacity(0.22) : Color.white.opacity(0.12),
+                            fg: isFavorite ? FR24Theme.amberText : FR24Theme.textSecondary,
+                            bg: isFavorite ? FR24Theme.amberBg : FR24Theme.surfaceSubtle,
                             action: onToggleFavorite
                         )
                         headerIconButton(
                             systemName: "scope",
-                            fg: followSelected ? FR24Theme.textPrimary : .white,
-                            bg: followSelected ? FR24Theme.yellow : Color.white.opacity(0.12),
+                            fg: followSelected ? .white : FR24Theme.textSecondary,
+                            bg: followSelected ? FR24Theme.brandBlue : FR24Theme.surfaceSubtle,
                             action: onToggleFollow
                         )
                         headerIconButton(
                             systemName: expanded ? "chevron.down" : "chevron.up",
-                            fg: .white,
-                            bg: Color.white.opacity(0.12),
+                            fg: FR24Theme.textSecondary,
+                            bg: FR24Theme.surfaceSubtle,
                             action: { withAnimation(.spring(response: 0.28)) { expanded.toggle() } }
                         )
                         headerIconButton(
                             systemName: "xmark",
-                            fg: .white,
-                            bg: Color.white.opacity(0.12),
+                            fg: FR24Theme.textSecondary,
+                            bg: FR24Theme.surfaceSubtle,
                             action: onClose
                         )
                     }
@@ -140,42 +142,49 @@ struct FlightBottomSheetView: View {
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
-            .background(FR24Theme.charcoal)
+            .background(Color.white)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(FR24Theme.divider).frame(height: 1)
+            }
             .onTapGesture {
                 withAnimation(.spring(response: 0.28)) { expanded.toggle() }
             }
 
-            // FR24 Classic Light Body (#F4F5F7 + #FFFFFF cards)
+            // Clean Pure White / Soft Light Gray Body
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
-                    if expanded {
-                        photoCarouselSection
-                    }
-
+                    // 1. Route (Sydney (SYD) -> Melbourne (MEL)) + Schedule
                     routeAndScheduleCard
 
-                    // Prominent Pin to Live Activity CTA
+                    // 2. Primary Live Telemetry Strip (Altitude / Speed / V/S / Heading)
+                    quickTelemetryStrip
+
+                    // 3. Prominent Live Activity Button
                     Button(action: onTogglePinLive) {
                         HStack(spacing: 6) {
                             Image(systemName: isPinnedLive ? "pin.slash.fill" : "pin.fill")
                                 .font(.system(size: 13, weight: .bold))
-                            Text(isPinnedLive ? "已釘選到鎖定畫面 Live Activity（點此取消）" : "釘選到鎖定畫面 Live Activity")
-                                .font(.system(size: 13, weight: .heavy))
+                            Text(isPinnedLive ? "已啟動 Live Activity（點擊停止追蹤）" : "釘選到鎖定畫面 / 動態島 Live Activity")
+                                .font(.system(size: 12.5, weight: .heavy))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
-                        .foregroundColor(isPinnedLive ? .white : FR24Theme.textPrimary)
+                        .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(isPinnedLive ? FR24Theme.green : FR24Theme.yellow)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14)
-                                .stroke(isPinnedLive ? FR24Theme.green : Color(hex: 0xEAB308), lineWidth: 1)
-                        )
+                        .background(isPinnedLive ? FR24Theme.green : FR24Theme.brandBlue)
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .shadow(color: (isPinnedLive ? FR24Theme.green : FR24Theme.brandBlue).opacity(0.24), radius: 5, y: 2)
                     }
 
                     if expanded {
+                        // 4. Aircraft Type & Registration Profile
+                        airframeProfileCard
+
+                        // 5. Real Aircraft Photos Carousel
+                        photoCarouselSection
+
+                        // 6. Interactive Speed & Altitude Chart
                         SpeedAltitudeChartView(
                             historicalTrack: details?.track ?? [],
                             liveTrail: liveTrail,
@@ -184,8 +193,10 @@ struct FlightBottomSheetView: View {
                             units: units
                         )
 
+                        // 7. Full Telemetry (TAS, IAS, Mach, Wind, OAT, Squawk, Hex)
                         telemetryCard
-                        airframeProfileCard
+
+                        // 8. Recent Flights Accordion
                         recentFlightsAccordion
                     }
                 }
@@ -194,17 +205,65 @@ struct FlightBottomSheetView: View {
             }
             .background(FR24Theme.background)
         }
-        .frame(maxHeight: expanded ? UIScreen.main.bounds.height * 0.68 : 210)
+        .frame(maxHeight: expanded ? UIScreen.main.bounds.height * 0.70 : 250)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.gray.opacity(0.28), lineWidth: 1)
+                .stroke(FR24Theme.divider, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.22), radius: 16, y: -4)
+        .shadow(color: Color.black.opacity(0.14), radius: 16, y: -3)
         .onChange(of: aircraft.hex) { _, _ in
             photoIndex = 0
             recentExpanded = false
         }
+    }
+
+    // MARK: - Quick 4-Column Telemetry Grid
+
+    private var quickTelemetryStrip: some View {
+        HStack(spacing: 6) {
+            quickMetricCell(
+                label: "高度 ALT",
+                value: UnitFormatter.formatAltitude(altFt: aircraft.altBaroFt ?? aircraft.altGeomFt, isGround: aircraft.isOnGround, units: units),
+                accent: FR24Theme.brandBlue
+            )
+            quickMetricCell(
+                label: "速度 SPD",
+                value: UnitFormatter.formatSpeed(aircraft.gsKt, units: units),
+                accent: FR24Theme.brandSky
+            )
+            quickMetricCell(
+                label: "爬升 V/S",
+                value: UnitFormatter.formatVerticalSpeed(aircraft.verticalRateFpm, units: units),
+                accent: (aircraft.verticalRateFpm ?? 0) > 64 ? FR24Theme.green : ((aircraft.verticalRateFpm ?? 0) < -64 ? FR24Theme.amberText : FR24Theme.textPrimary)
+            )
+            quickMetricCell(
+                label: "航向 HDG",
+                value: UnitFormatter.formatHeading(aircraft.effectiveHeading),
+                accent: FR24Theme.textPrimary
+            )
+        }
+    }
+
+    private func quickMetricCell(label: String, value: String, accent: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundColor(FR24Theme.textSecondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                .foregroundColor(accent)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(FR24Theme.divider, lineWidth: 1))
     }
 
     // MARK: - Sections
@@ -214,15 +273,15 @@ struct FlightBottomSheetView: View {
         return Group {
             if detailsLoading && photos.isEmpty {
                 HStack(spacing: 8) {
-                    ProgressView().tint(FR24Theme.amberText)
-                    Text("載入多張真實機身實拍照片...")
+                    ProgressView().tint(FR24Theme.brandBlue)
+                    Text("載入真實機身實拍照片...")
                         .font(.system(size: 11.5))
                         .foregroundColor(FR24Theme.textSecondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 130)
-                .background(FR24Theme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+                .frame(maxWidth: .infinity, minHeight: 110)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
             } else if !photos.isEmpty {
                 ZStack(alignment: .bottom) {
                     TabView(selection: $photoIndex) {
@@ -233,13 +292,13 @@ struct FlightBottomSheetView: View {
                                     image
                                         .resizable()
                                         .aspectRatio(contentMode: .fill)
-                                        .frame(height: 164)
+                                        .frame(height: 162)
                                         .clipped()
                                 case .failure:
-                                    Color(hex: 0xE5E7EB)
+                                    Color(hex: 0xE2E8F0)
                                 default:
                                     ZStack {
-                                        Color(hex: 0xF1F5F9)
+                                        FR24Theme.surfaceSubtle
                                         ProgressView()
                                     }
                                 }
@@ -248,7 +307,7 @@ struct FlightBottomSheetView: View {
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
-                    .frame(height: 164)
+                    .frame(height: 162)
 
                     if let current = photos.indices.contains(photoIndex) ? photos[photoIndex] : photos.first {
                         HStack {
@@ -259,7 +318,7 @@ struct FlightBottomSheetView: View {
                                     .lineLimit(1)
                                 Text("© \(current.photographer) · \(current.source)")
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(.white.opacity(0.85))
+                                    .foregroundColor(.white.opacity(0.88))
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -269,29 +328,29 @@ struct FlightBottomSheetView: View {
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
-                                    .background(Color.black.opacity(0.65))
+                                    .background(Color.black.opacity(0.55))
                                     .clipShape(Capsule())
                             }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(
-                            LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                            LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
                         )
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
             } else {
                 HStack(spacing: 6) {
                     Image(systemName: "camera.fill")
                         .foregroundColor(FR24Theme.textSecondary)
-                    Text("尚無此 ICAO (\(aircraft.hex.uppercased())) 公開實拍圖")
+                    Text("尚無此機身 (\(aircraft.hex.uppercased())) 公開實拍圖")
                         .font(.system(size: 11.5))
                         .foregroundColor(FR24Theme.textSecondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 74)
-                .background(FR24Theme.card)
+                .frame(maxWidth: .infinity, minHeight: 68)
+                .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
             }
@@ -303,36 +362,36 @@ struct FlightBottomSheetView: View {
             if detailsLoading && !hasRoute {
                 HStack(spacing: 6) {
                     ProgressView().scaleEffect(0.85)
-                    Text("載入航線、時刻與登機門資訊...")
+                    Text("載入航線、城市名稱與時刻表...")
                         .font(.system(size: 11.5))
                         .foregroundColor(FR24Theme.textSecondary)
                 }
                 .padding(.vertical, 6)
             } else if hasRoute {
-                // Big Origin -> Status/ETA -> Dest
-                HStack(alignment: .top) {
+                // Full City Name + IATA Route Header (e.g. Sydney (SYD) -> Melbourne (MEL))
+                HStack(alignment: .top, spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(originIata)
-                            .font(.system(size: 24, weight: .black, design: .monospaced))
-                            .foregroundColor(FR24Theme.textPrimary)
-                            .lineLimit(1)
-                        Text(origin?.city.isEmpty == false ? origin!.city : (origin?.icao ?? "Origin"))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(FR24Theme.textSecondary)
+                        Text(originCityName)
+                            .font(.system(size: 12.5, weight: .heavy))
+                            .foregroundColor(FR24Theme.brandBlue)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
+                        Text(originIata)
+                            .font(.system(size: 22, weight: .black, design: .monospaced))
+                            .foregroundColor(FR24Theme.textPrimary)
+                            .lineLimit(1)
                         if let tz = origin?.timezone {
                             Text(tz.split(separator: "/").last.map { String($0).replacingOccurrences(of: "_", with: " ") } ?? "")
                                 .font(.system(size: 9, design: .monospaced))
-                                .foregroundColor(.gray)
+                                .foregroundColor(FR24Theme.textSecondary)
                                 .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(spacing: 3) {
+                    VStack(spacing: 4) {
                         Text((details?.flightStatus ?? (aircraft.isOnGround ? "ON GROUND" : "IN FLIGHT")).uppercased())
-                            .font(.system(size: 9.5, weight: .heavy))
+                            .font(.system(size: 9, weight: .heavy))
                             .foregroundColor(FR24Theme.green)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -342,53 +401,54 @@ struct FlightBottomSheetView: View {
                             .minimumScaleFactor(0.75)
 
                         if let eta = progress?.etaMinutes, !aircraft.isOnGround {
-                            Text("ETA \(UnitFormatter.formatEtaMinutes(eta))")
-                                .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
-                                .foregroundColor(FR24Theme.amberText)
+                            Text("剩餘 \(UnitFormatter.formatEtaMinutes(eta))")
+                                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                                .foregroundColor(FR24Theme.brandBlue)
                                 .lineLimit(1)
                         }
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 4)
 
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(destIata)
-                            .font(.system(size: 24, weight: .black, design: .monospaced))
-                            .foregroundColor(FR24Theme.textPrimary)
-                            .lineLimit(1)
-                        Text(dest?.city.isEmpty == false ? dest!.city : (dest?.icao ?? "Destination"))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(FR24Theme.textSecondary)
+                        Text(destCityName)
+                            .font(.system(size: 12.5, weight: .heavy))
+                            .foregroundColor(FR24Theme.brandBlue)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
+                        Text(destIata)
+                            .font(.system(size: 22, weight: .black, design: .monospaced))
+                            .foregroundColor(FR24Theme.textPrimary)
+                            .lineLimit(1)
                         if let tz = dest?.timezone {
                             Text(tz.split(separator: "/").last.map { String($0).replacingOccurrences(of: "_", with: " ") } ?? "")
                                 .font(.system(size: 9, design: .monospaced))
-                                .foregroundColor(.gray)
+                                .foregroundColor(FR24Theme.textSecondary)
                                 .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
 
-                // Progress bar with yellow plane
+                // Clean Aviation Blue Progress Bar
                 VStack(spacing: 4) {
                     GeometryReader { geo in
                         let pct = progress?.percent ?? 0.5
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.gray.opacity(0.22)).frame(height: 5)
+                            Capsule().fill(FR24Theme.divider).frame(height: 5)
                             Capsule()
-                                .fill(LinearGradient(colors: [Color(hex: 0xF59E0B), FR24Theme.yellow], startPoint: .leading, endPoint: .trailing))
+                                .fill(LinearGradient(colors: [FR24Theme.brandBlue, FR24Theme.brandSky], startPoint: .leading, endPoint: .trailing))
                                 .frame(width: max(12, geo.size.width * pct), height: 5)
                             Image(systemName: "airplane")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(FR24Theme.yellow)
-                                .padding(4)
-                                .background(FR24Theme.charcoal)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(4.5)
+                                .background(FR24Theme.brandBlue)
                                 .clipShape(Circle())
-                                .offset(x: max(0, min(geo.size.width - 18, geo.size.width * pct - 9)))
+                                .shadow(color: FR24Theme.brandBlue.opacity(0.35), radius: 3, y: 1)
+                                .offset(x: max(0, min(geo.size.width - 19, geo.size.width * pct - 9.5)))
                         }
                     }
-                    .frame(height: 18)
+                    .frame(height: 19)
 
                     if let p = progress {
                         HStack {
@@ -412,7 +472,7 @@ struct FlightBottomSheetView: View {
                             .font(.system(size: 9.5, weight: .bold))
                             .foregroundColor(FR24Theme.textSecondary)
                         HStack(spacing: 4) {
-                            badgePill("T \(origin?.terminal ?? "—")", bg: FR24Theme.charcoal, fg: FR24Theme.yellow)
+                            badgePill("T \(origin?.terminal ?? "—")", bg: FR24Theme.skyBg, fg: FR24Theme.brandBlue)
                             badgePill("Gate \(origin?.gate ?? "—")", bg: .white, fg: FR24Theme.textPrimary, border: true)
                         }
                     }
@@ -426,7 +486,7 @@ struct FlightBottomSheetView: View {
                             .font(.system(size: 9.5, weight: .bold))
                             .foregroundColor(FR24Theme.textSecondary)
                         HStack(spacing: 4) {
-                            badgePill("T \(dest?.terminal ?? "—")", bg: FR24Theme.charcoal, fg: .white)
+                            badgePill("T \(dest?.terminal ?? "—")", bg: FR24Theme.skyBg, fg: FR24Theme.brandBlue)
                             badgePill("G \(dest?.gate ?? "—")", bg: .white, fg: FR24Theme.textPrimary, border: true)
                             badgePill("B \(dest?.baggage ?? "—")", bg: FR24Theme.greenBg, fg: FR24Theme.green)
                         }
@@ -441,7 +501,7 @@ struct FlightBottomSheetView: View {
                 HStack(spacing: 8) {
                     VStack(spacing: 4) {
                         timeRow("表定起飛", UnitFormatter.formatTime(details?.times?.depScheduled, units: units, timezoneId: origin?.timezone), color: FR24Theme.textPrimary)
-                        timeRow("實際起飛", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: origin?.timezone), color: FR24Theme.amberText)
+                        timeRow("實際起飛", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: origin?.timezone), color: FR24Theme.brandBlue)
                     }
                     .padding(8)
                     .background(FR24Theme.background)
@@ -457,7 +517,7 @@ struct FlightBottomSheetView: View {
                 }
             } else {
                 HStack {
-                    Image(systemName: "airplane").foregroundColor(FR24Theme.amberText)
+                    Image(systemName: "airplane").foregroundColor(FR24Theme.brandBlue)
                     Text("查無公開商業航線（私人／通航／軍機常見）")
                         .font(.system(size: 11.5))
                         .foregroundColor(FR24Theme.textSecondary)
@@ -468,9 +528,9 @@ struct FlightBottomSheetView: View {
             }
         }
         .padding(12)
-        .background(FR24Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
     }
 
     private var telemetryCard: some View {
@@ -489,8 +549,8 @@ struct FlightBottomSheetView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("完整遙測數據（Gold 全解鎖）", systemImage: "waveform.path.ecg")
-                    .font(.system(size: 11, weight: .heavy))
+                Label("進階遙測數據 (Telemetry)", systemImage: "waveform.path.ecg")
+                    .font(.system(size: 11.5, weight: .heavy))
                     .foregroundColor(FR24Theme.textPrimary)
                     .lineLimit(1)
                 Spacer()
@@ -506,16 +566,13 @@ struct FlightBottomSheetView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
                 metricBox("氣壓高度 BARO", UnitFormatter.formatAltitude(altFt: aircraft.altBaroFt, isGround: aircraft.isGroundFlag, units: units), valueColor: FR24Theme.textPrimary)
                 metricBox("GPS 幾何高度", UnitFormatter.formatAltitude(altFt: aircraft.altGeomFt, isGround: false, units: units), valueColor: FR24Theme.textPrimary)
-                metricBox("垂直速度 V/S", UnitFormatter.formatVerticalSpeed(aircraft.verticalRateFpm, units: units), valueColor: (aircraft.verticalRateFpm ?? 0) > 64 ? FR24Theme.green : ((aircraft.verticalRateFpm ?? 0) < -64 ? FR24Theme.amberText : FR24Theme.textPrimary))
-                metricBox("航向 TRACK", UnitFormatter.formatHeading(aircraft.effectiveHeading), valueColor: FR24Theme.textPrimary)
             }
 
-            // 4-column Airspeeds (compact for 375pt iPhone 13 mini)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                compactBox("地速 GS", UnitFormatter.formatSpeed(aircraft.gsKt, units: units), color: FR24Theme.sky)
+                compactBox("地速 GS", UnitFormatter.formatSpeed(aircraft.gsKt, units: units), color: FR24Theme.brandSky)
                 compactBox("真空速 TAS", UnitFormatter.formatSpeed(aircraft.tasKt, units: units), color: FR24Theme.textPrimary)
                 compactBox("指示 IAS", UnitFormatter.formatSpeed(aircraft.iasKt, units: units), color: FR24Theme.textPrimary)
-                compactBox("馬赫 MACH", aircraft.mach.map { String(format: "M %.2f", $0) } ?? "—", color: FR24Theme.amberText)
+                compactBox("馬赫 MACH", aircraft.mach.map { String(format: "M %.2f", $0) } ?? "—", color: FR24Theme.brandBlue)
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
@@ -530,9 +587,9 @@ struct FlightBottomSheetView: View {
             }
         }
         .padding(12)
-        .background(FR24Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
     }
 
     private var airframeProfileCard: some View {
@@ -547,8 +604,8 @@ struct FlightBottomSheetView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 8) {
-            Label("機身檔案與機齡 (Aircraft Profile)", systemImage: "info.circle.fill")
-                .font(.system(size: 11, weight: .heavy))
+            Label("飛機機型與註冊資訊", systemImage: "airplane.circle.fill")
+                .font(.system(size: 11.5, weight: .heavy))
                 .foregroundColor(FR24Theme.textPrimary)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -557,23 +614,23 @@ struct FlightBottomSheetView: View {
                     Text("註冊編號").font(.system(size: 9.5, weight: .semibold)).foregroundColor(FR24Theme.textSecondary)
                     Text(af?.registration ?? aircraft.registration ?? "—")
                         .font(.system(size: 11, weight: .black, design: .monospaced))
-                        .foregroundColor(FR24Theme.textPrimary)
+                        .foregroundColor(FR24Theme.brandBlue)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(FR24Theme.yellow)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .background(FR24Theme.skyBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
                         .lineLimit(1)
                 }
                 profileCell("註冊國籍", af?.countryOfReg != nil ? "\(af!.countryFlag) \(af!.countryOfReg!)" : "—")
                 profileCell("機齡 (AGE)", ageStr)
                 profileCell("出廠序號 (MSN)", af?.msn ?? "—")
-                profileCell("飛機分類", aircraft.classification(operatorName: airlineName), valueColor: FR24Theme.blue)
+                profileCell("飛機分類", aircraft.classification(operatorName: airlineName), valueColor: FR24Theme.brandBlue)
             }
         }
         .padding(12)
-        .background(FR24Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
     }
 
     private var recentFlightsAccordion: some View {
@@ -604,31 +661,32 @@ struct FlightBottomSheetView: View {
                         ForEach(recents) { rf in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 4) {
-                                        Text(rf.originIata).font(.system(size: 12, weight: .black, design: .monospaced))
-                                        Text("→").foregroundColor(FR24Theme.amberText).fontWeight(.bold)
-                                        Text(rf.destIata).font(.system(size: 12, weight: .black, design: .monospaced))
+                                    Text("\(AirportLookup.cityAndCode(iata: rf.originIata, fallbackCity: rf.originCity)) → \(AirportLookup.cityAndCode(iata: rf.destIata, fallbackCity: rf.destCity))")
+                                        .font(.system(size: 11.5, weight: .heavy))
+                                        .foregroundColor(FR24Theme.textPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+
+                                    HStack(spacing: 5) {
                                         if !rf.aircraftType.isEmpty {
                                             Text(rf.aircraftType)
-                                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                                .font(.system(size: 9, weight: .bold, design: .monospaced))
                                                 .padding(.horizontal, 4)
                                                 .padding(.vertical, 1)
                                                 .background(FR24Theme.background)
                                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                         }
+                                        Text("\(UnitFormatter.formatDateShort(rf.depActual ?? rf.depScheduled)) · \(UnitFormatter.formatTime(rf.depActual ?? rf.depScheduled, units: units)) → \(UnitFormatter.formatTime(rf.arrActual ?? rf.arrScheduled, units: units))")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundColor(FR24Theme.textSecondary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
                                     }
-                                    .foregroundColor(FR24Theme.textPrimary)
-
-                                    Text("\(UnitFormatter.formatDateShort(rf.depActual ?? rf.depScheduled)) · \(UnitFormatter.formatTime(rf.depActual ?? rf.depScheduled, units: units)) → \(UnitFormatter.formatTime(rf.arrActual ?? rf.arrScheduled, units: units))")
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(FR24Theme.textSecondary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.75)
                                 }
                                 Spacer()
                                 Text(rf.status)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(rf.status == "Landed" ? FR24Theme.green : (rf.status == "Cancelled" ? FR24Theme.red : FR24Theme.blue))
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(rf.status == "Landed" ? FR24Theme.green : (rf.status == "Cancelled" ? FR24Theme.red : FR24Theme.brandBlue))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
                                     .background(rf.status == "Landed" ? FR24Theme.greenBg : (rf.status == "Cancelled" ? FR24Theme.redBg : FR24Theme.skyBg))
@@ -642,9 +700,9 @@ struct FlightBottomSheetView: View {
                 }
             }
         }
-        .background(FR24Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
     }
 
     // MARK: - Helpers
@@ -699,7 +757,7 @@ struct FlightBottomSheetView: View {
                 if let badge {
                     Text(badge)
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(FR24Theme.blue)
+                        .foregroundColor(FR24Theme.brandBlue)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(FR24Theme.skyBg)
@@ -707,8 +765,9 @@ struct FlightBottomSheetView: View {
                 }
             }
             Text(value)
-                .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                .font(.system(size: 13.5, weight: .heavy, design: .monospaced))
                 .foregroundColor(valueColor)
+                .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }

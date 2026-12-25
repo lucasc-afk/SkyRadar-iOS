@@ -48,6 +48,9 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     private var detailsTask: Task<Void, Never>? = nil
 
     private let locationManager = CLLocationManager()
+    private var didRequestOneShotRecenter: Bool = false
+    private var isBackgroundKeepAliveActive: Bool = false
+    private var lastBgLocationSyncAt: Date = .distantPast
     private let favoritesKey = "skyradar_favorites_v2"
 
     init(settings: AppSettingsStore, liveActivity: LiveActivityManager) {
@@ -78,7 +81,8 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     var filteredAircraft: [Aircraft] {
         var list = aircraftList.filter { ac in
             if ac.hex == selectedHex || ac.isEmergency { return true }
-            if filters.militaryOnly { return ac.isMilitary }
+            if filters.militaryOnly && !ac.isMilitary { return false }
+            if !filters.matchesAircraftType(ac) { return false }
             let alt = ac.numericAltitudeFt
             let spd = ac.gsKt ?? 0
             if alt < filters.minAltitudeFt || alt > filters.maxAltitudeFt { return false }
@@ -112,6 +116,7 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
             "A220": ["BCS1", "BCS3"],
             "B777": ["B772", "B773", "B77W", "B77L"],
             "B737": ["B737", "B738", "B739", "B38M", "B39M"],
+            "A320": ["A318", "A319", "A320", "A321", "A20N", "A21N"],
             "A350": ["A359", "A35K"],
             "A380": ["A388"]
         ]
@@ -122,9 +127,14 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
             let reg = (ac.registration ?? "").uppercased()
             let type = (ac.aircraftType ?? "").uppercased()
             let desc = (ac.desc ?? "").uppercased()
+            let op = (ac.ownOp ?? "").uppercased()
             let hex = ac.hex.uppercased()
-            let route = "\(ac.fr24Origin ?? "")-\(ac.fr24Dest ?? "")"
-            if cs.contains(q) || iata.contains(q) || reg.contains(q) || type.contains(q) || desc.contains(q) || hex.contains(q) || route.contains(q) {
+            let origCode = (ac.fr24Origin ?? "").uppercased()
+            let destCode = (ac.fr24Dest ?? "").uppercased()
+            let origCity = origCode.isEmpty ? "" : AirportLookup.cityName(for: origCode).uppercased()
+            let destCity = destCode.isEmpty ? "" : AirportLookup.cityName(for: destCode).uppercased()
+            let route = "\(origCode)-\(destCode) \(origCity) \(destCity)"
+            if cs.contains(q) || iata.contains(q) || reg.contains(q) || type.contains(q) || desc.contains(q) || op.contains(q) || hex.contains(q) || route.contains(q) {
                 return true
             }
             return expanded.contains(type)
@@ -143,7 +153,7 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
         return Array(out.prefix(14))
     }
 
-    // MARK: - Polling Lifecycle
+    // MARK: - Polling & Lifecycle
 
     func startPolling() {
         guard pollTask == nil else { return }
@@ -162,10 +172,44 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     func handleSceneBecameActive() {
+        liveActivity.restoreExistingActivities()
+        updateBackgroundKeepAliveState()
         Task {
+            await syncPinnedLiveActivity()
             await refreshRadar()
         }
         startPolling()
+    }
+
+    func handleSceneEnteredBackground() {
+        if liveActivity.pinnedHex != nil {
+            SkyRadarApp.scheduleBackgroundRefresh()
+        }
+        updateBackgroundKeepAliveState()
+    }
+
+    /// Optional low-accuracy background location keep-alive — ONLY active when user explicitly enables
+    /// the Settings toggle AND a flight is currently pinned to Live Activity. Default OFF.
+    func updateBackgroundKeepAliveState() {
+        let shouldRun = settings.backgroundKeepAliveEnabled && (liveActivity.pinnedHex != nil)
+        if shouldRun && !isBackgroundKeepAliveActive {
+            let status = locationManager.authorizationStatus
+            if status == .notDetermined {
+                locationManager.requestAlwaysAuthorization()
+            } else if status == .authorizedWhenInUse {
+                locationManager.requestAlwaysAuthorization()
+            }
+            locationManager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+            locationManager.distanceFilter = 500
+            locationManager.pausesLocationUpdatesAutomatically = false
+            locationManager.allowsBackgroundLocationUpdates = true
+            locationManager.startUpdatingLocation()
+            isBackgroundKeepAliveActive = true
+        } else if !shouldRun && isBackgroundKeepAliveActive {
+            locationManager.stopUpdatingLocation()
+            locationManager.allowsBackgroundLocationUpdates = false
+            isBackgroundKeepAliveActive = false
+        }
     }
 
     func updateViewport(lat: Double, lon: Double, radiusNm: Double) {
@@ -203,7 +247,7 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
         }
     }
 
-    private func syncPinnedLiveActivity() async {
+    func syncPinnedLiveActivity() async {
         guard let pinnedHex = liveActivity.pinnedHex else { return }
         if let inFeed = aircraftList.first(where: { $0.hex == pinnedHex }) {
             liveActivity.syncIfPinned(
@@ -222,9 +266,12 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     func syncLiveActivityAfterSettingsChange() {
+        updateBackgroundKeepAliveState()
         guard let pinnedHex = liveActivity.pinnedHex else { return }
         if let ac = aircraftList.first(where: { $0.hex == pinnedHex }) ?? selectedFallbackAircraft {
             liveActivity.syncIfPinned(aircraft: ac, details: detailsCache[pinnedHex], units: settings.snapshot)
+        } else {
+            Task { await syncPinnedLiveActivity() }
         }
     }
 
@@ -431,6 +478,7 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     func requestUserLocation() {
+        didRequestOneShotRecenter = true
         locationManager.requestWhenInUseAuthorization()
         locationManager.requestLocation()
     }
@@ -438,13 +486,30 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         Task { @MainActor in
-            self.followSelected = false
-            self.cameraRequest = MapCameraRequest(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, spanDelta: 1.4)
+            if self.didRequestOneShotRecenter {
+                self.didRequestOneShotRecenter = false
+                self.followSelected = false
+                self.cameraRequest = MapCameraRequest(
+                    lat: loc.coordinate.latitude,
+                    lon: loc.coordinate.longitude,
+                    spanDelta: 1.4
+                )
+            }
+            // If optional background keep-alive is enabled and a flight is pinned,
+            // refresh real ADS-B telemetry and push to Live Activity (throttled every 15s).
+            if self.settings.backgroundKeepAliveEnabled,
+               self.liveActivity.pinnedHex != nil,
+               Date().timeIntervalSince(self.lastBgLocationSyncAt) >= 15 {
+                self.lastBgLocationSyncAt = Date()
+                await self.syncPinnedLiveActivity()
+            }
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // Fallback silently to Sydney if user denies or simulator lacks GPS
+        Task { @MainActor in
+            self.didRequestOneShotRecenter = false
+        }
     }
 
     // MARK: - Favorites & Live Activity
@@ -460,6 +525,8 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
                 registration: ac.registration,
                 aircraftType: ac.aircraftType,
                 airline: selectedDetails?.airlineName ?? ac.ownOp,
+                originIata: selectedDetails?.route?.origin?.iata ?? ac.fr24Origin,
+                destIata: selectedDetails?.route?.destination?.iata ?? ac.fr24Dest,
                 addedAt: Date()
             )
             favorites.insert(item, at: 0)
@@ -474,7 +541,53 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
 
     func toggleLiveActivityForSelected() {
         guard let ac = selectedAircraft else { return }
-        liveActivity.togglePin(aircraft: ac, details: selectedDetails, units: settings.snapshot)
+        toggleLiveActivity(for: ac)
+    }
+
+    func toggleLiveActivity(for ac: Aircraft) {
+        liveActivity.togglePin(aircraft: ac, details: detailsCache[ac.hex], units: settings.snapshot)
+        updateBackgroundKeepAliveState()
+        if liveActivity.isPinned(ac.hex) {
+            SkyRadarApp.scheduleBackgroundRefresh()
+            // Fetch full route details in background if missing so Live Activity shows full City + Gate + ETA
+            if detailsCache[ac.hex] == nil {
+                Task {
+                    let details = await AviationAPIService.shared.fetchFlightDetails(
+                        callsign: ac.cleanCallsign,
+                        hex: ac.hex,
+                        registration: ac.registration,
+                        fr24Origin: ac.fr24Origin,
+                        fr24Dest: ac.fr24Dest,
+                        lat: ac.lat,
+                        lon: ac.lon,
+                        altFt: ac.numericAltitudeFt,
+                        needWeatherFallback: false,
+                        yearString: ac.year
+                    )
+                    detailsCache[ac.hex] = details
+                    if liveActivity.isPinned(ac.hex) {
+                        liveActivity.syncIfPinned(aircraft: ac, details: details, units: settings.snapshot)
+                    }
+                }
+            }
+        }
+    }
+
+    func toggleLiveActivityForFavorite(_ fav: FavoriteFlight) {
+        if liveActivity.isPinned(fav.hex) {
+            liveActivity.stopActivity()
+            updateBackgroundKeepAliveState()
+            return
+        }
+        if let live = aircraftList.first(where: { $0.hex == fav.hex }) {
+            toggleLiveActivity(for: live)
+            return
+        }
+        Task {
+            if let fetched = await AviationAPIService.shared.fetchAircraftByHex(fav.hex) {
+                toggleLiveActivity(for: fetched)
+            }
+        }
     }
 
     private func loadFavorites() -> [FavoriteFlight] {

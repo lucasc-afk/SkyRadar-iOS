@@ -3,56 +3,96 @@ import WidgetKit
 import SwiftUI
 
 struct FlightLiveActivityWidget: Widget {
+    private let brandBlue = Color(red: 29/255, green: 78/255, blue: 216/255)
+    private let brandSky = Color(red: 56/255, green: 189/255, blue: 248/255)
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlightActivityAttributes.self) { context in
-            // Flagship Lock Screen Live Activity Banner (crafted for iPhone 13 mini 375pt width)
-            LockScreenFlightBannerView(state: context.state)
-                .activityBackgroundTint(Color(red: 30/255, green: 32/255, blue: 35/255))
-                .activitySystemActionForegroundColor(Color(red: 250/255, green: 204/255, blue: 21/255))
+            // Clean Pure White Light Mode Lock Screen Live Activity Banner (375pt iPhone 13 mini tuned)
+            LockScreenFlightBannerView(state: context.state, isStale: context.isStale)
+                .activityBackgroundTint(Color.white.opacity(0.97))
+                .activitySystemActionForegroundColor(brandBlue)
         } dynamicIsland: { context in
-            // Compliant Dynamic Island layout for newer iPhones
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(context.state.callsignIata ?? context.state.callsignIcao)
                             .font(.system(size: 14, weight: .black, design: .monospaced))
-                            .foregroundColor(Color(red: 250/255, green: 204/255, blue: 21/255))
+                            .foregroundColor(.white)
                             .lineLimit(1)
-                        Text(context.state.aircraftType)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        Text("\(context.state.aircraftType) · \(context.state.registration)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                             .foregroundColor(.white.opacity(0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(context.state.altitudeText)
                             .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(brandSky)
+                            .contentTransition(.numericText())
                             .lineLimit(1)
                         Text(context.state.speedText)
                             .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundColor(.cyan)
+                            .foregroundColor(.white.opacity(0.9))
+                            .contentTransition(.numericText())
                             .lineLimit(1)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 8) {
-                        Text(context.state.originIata)
-                            .font(.system(size: 15, weight: .black, design: .monospaced))
-                            .foregroundColor(.white)
-                        ProgressView(value: min(1.0, max(0.0, context.state.progress)))
-                            .tint(Color(red: 250/255, green: 204/255, blue: 21/255))
-                        Text(context.state.destinationIata)
-                            .font(.system(size: 15, weight: .black, design: .monospaced))
-                            .foregroundColor(.white)
+                    VStack(spacing: 5) {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(context.state.originCity)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.7))
+                                    .lineLimit(1)
+                                Text(context.state.originIata)
+                                    .font(.system(size: 14, weight: .black, design: .monospaced))
+                                    .foregroundColor(.white)
+                            }
+
+                            liveProgressBar(state: context.state, tint: brandSky)
+
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text(context.state.destinationCity)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.7))
+                                    .lineLimit(1)
+                                Text(context.state.destinationIata)
+                                    .font(.system(size: 14, weight: .black, design: .monospaced))
+                                    .foregroundColor(.white)
+                            }
+                        }
+
+                        HStack {
+                            Text("ETA \(context.state.etaText)")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.85))
+                            Spacer()
+                            if let etaDate = context.state.etaDate, etaDate > Date() {
+                                Text(timerInterval: Date()...etaDate, countsDown: true)
+                                    .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                                    .foregroundColor(Color(red: 74/255, green: 222/255, blue: 128/255))
+                                    .monospacedDigit()
+                                    .frame(maxWidth: 64, alignment: .trailing)
+                            }
+                            if context.isStale {
+                                Text("待更新")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.orange)
+                            }
+                        }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 3)
                 }
             } compactLeading: {
                 HStack(spacing: 4) {
                     Image(systemName: "airplane")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color(red: 250/255, green: 204/255, blue: 21/255))
+                        .foregroundColor(brandSky)
                     Text(context.state.callsignIata ?? context.state.callsignIcao)
                         .font(.system(size: 11, weight: .black, design: .monospaced))
                         .foregroundColor(.white)
@@ -60,77 +100,118 @@ struct FlightLiveActivityWidget: Widget {
                 }
             } compactTrailing: {
                 Text(context.state.altitudeText)
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color(red: 250/255, green: 204/255, blue: 21/255))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(brandSky)
+                    .contentTransition(.numericText())
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             } minimal: {
                 Image(systemName: "airplane")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color(red: 250/255, green: 204/255, blue: 21/255))
+                    .foregroundColor(brandSky)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func liveProgressBar(state: FlightActivityAttributes.ContentState, tint: Color) -> some View {
+        if let dep = state.departureDate, let eta = state.etaDate, eta > dep, eta > Date() {
+            ProgressView(
+                timerInterval: dep...eta,
+                countsDown: false,
+                label: { EmptyView() },
+                currentValueLabel: { EmptyView() }
+            )
+            .progressViewStyle(.linear)
+            .tint(tint)
+        } else {
+            ProgressView(value: min(1.0, max(0.0, state.progress)))
+                .progressViewStyle(.linear)
+                .tint(tint)
         }
     }
 }
 
 private struct LockScreenFlightBannerView: View {
     let state: FlightActivityAttributes.ContentState
+    let isStale: Bool
 
-    private let fr24Yellow = Color(red: 250/255, green: 204/255, blue: 21/255)
-    private let cardSurface = Color.white.opacity(0.08)
+    private let brandBlue = Color(red: 29/255, green: 78/255, blue: 216/255)
+    private let brandSky = Color(red: 2/255, green: 132/255, blue: 199/255)
+    private let textPrimary = Color(red: 15/255, green: 23/255, blue: 42/255)
+    private let textSecondary = Color(red: 100/255, green: 116/255, blue: 139/255)
+    private let tileBg = Color(red: 241/255, green: 245/255, blue: 249/255)
+    private let borderColor = Color(red: 226/255, green: 232/255, blue: 240/255)
 
     private var statusColor: Color {
         switch state.statusTone {
-        case "red": return Color(red: 239/255, green: 68/255, blue: 68/255)
-        case "amber": return Color(red: 245/255, green: 158/255, blue: 11/255)
-        case "blue": return Color(red: 56/255, green: 189/255, blue: 248/255)
-        default: return Color(red: 34/255, green: 197/255, blue: 94/255)
+        case "red": return Color(red: 220/255, green: 38/255, blue: 38/255)
+        case "amber": return Color(red: 217/255, green: 119/255, blue: 6/255)
+        case "blue": return brandSky
+        default: return Color(red: 22/255, green: 163/255, blue: 74/255)
         }
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            // 1. Top Row: Airline + Callsign + Type + Reg | Status Badge
+            // 1. Top Header: Brand Icon + Flight Ident + Aircraft Type/Reg | Status Badge
             HStack(alignment: .center, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 11/255, green: 37/255, blue: 69/255), brandBlue],
+                                startPoint: .bottomLeading,
+                                endPoint: .topTrailing
+                            )
+                        )
+                    Image(systemName: "airplane")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .rotationEffect(.degrees(-42))
+                }
+                .frame(width: 24, height: 24)
+
+                VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 4) {
                         Text(state.callsignIcao)
-                            .font(.system(size: 14, weight: .black, design: .monospaced))
-                            .foregroundColor(fr24Yellow)
+                            .font(.system(size: 13.5, weight: .black, design: .monospaced))
+                            .foregroundColor(textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
 
                         if let iata = state.callsignIata, !iata.isEmpty, iata != state.callsignIcao {
                             Text("/ \(iata)")
-                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.85))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(brandBlue)
                                 .lineLimit(1)
                         }
 
                         if state.aircraftType != "—" {
                             Text(state.aircraftType)
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 4)
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundColor(textSecondary)
+                                .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1.5)
-                                .background(Color.white.opacity(0.16))
+                                .background(tileBg)
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                         }
 
                         if state.registration != "—" {
                             Text(state.registration)
-                                .font(.system(size: 9.5, weight: .black, design: .monospaced))
-                                .foregroundColor(Color(red: 30/255, green: 32/255, blue: 34/255))
-                                .padding(.horizontal, 4)
+                                .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                                .foregroundColor(brandBlue)
+                                .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1.5)
-                                .background(fr24Yellow)
+                                .background(Color(red: 224/255, green: 242/255, blue: 254/255))
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                 .lineLimit(1)
                         }
                     }
 
                     Text(state.airlineName)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.72))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
@@ -142,135 +223,167 @@ private struct LockScreenFlightBannerView: View {
                         .fill(statusColor)
                         .frame(width: 6, height: 6)
                     Text(state.statusText)
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundColor(.white)
+                        .font(.system(size: 9.5, weight: .heavy))
+                        .foregroundColor(statusColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(statusColor.opacity(0.24))
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(statusColor.opacity(0.12))
                 .clipShape(Capsule())
-                .overlay(Capsule().stroke(statusColor.opacity(0.55), lineWidth: 0.8))
             }
 
-            // 2. Route, Progress Bar & Terminal/Gate/Belt Row
+            // 2. Full City Name + IATA Route & Native Continuous Progress Bar
             VStack(spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(state.originIata)
-                        .font(.system(size: 20, weight: .black, design: .monospaced))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
+                HStack(alignment: .bottom, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0.5) {
+                        Text(state.originCity)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(brandBlue)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(state.originIata)
+                            .font(.system(size: 18, weight: .black, design: .monospaced))
+                            .foregroundColor(textPrimary)
+                            .lineLimit(1)
+                    }
 
-                    GeometryReader { geo in
-                        let pct = min(0.98, max(0.02, state.progress))
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.18))
-                                .frame(height: 4)
-                            Capsule()
-                                .fill(LinearGradient(colors: [Color.orange, fr24Yellow], startPoint: .leading, endPoint: .trailing))
-                                .frame(width: max(8, geo.size.width * pct), height: 4)
-                            Image(systemName: "airplane")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(fr24Yellow)
-                                .padding(3)
-                                .background(Color.black)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(fr24Yellow, lineWidth: 1))
-                                .offset(x: max(0, min(geo.size.width - 17, geo.size.width * pct - 8.5)))
+                    VStack(spacing: 3) {
+                        if let dep = state.departureDate, let eta = state.etaDate, eta > dep, eta > Date() {
+                            ProgressView(
+                                timerInterval: dep...eta,
+                                countsDown: false,
+                                label: { EmptyView() },
+                                currentValueLabel: { EmptyView() }
+                            )
+                            .progressViewStyle(.linear)
+                            .tint(brandBlue)
+                        } else {
+                            ProgressView(value: min(1.0, max(0.0, state.progress)))
+                                .progressViewStyle(.linear)
+                                .tint(brandBlue)
                         }
                     }
-                    .frame(height: 17)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 7)
 
-                    Text(state.destinationIata)
-                        .font(.system(size: 20, weight: .black, design: .monospaced))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                }
-
-                HStack {
-                    Text(state.originTerminalGate)
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(fr24Yellow.opacity(0.95))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer()
-                    Text(state.destinationGateBelt)
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(Color.cyan.opacity(0.95))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-
-            // 3. ETA + Native iOS Automatic Countdown Timer + Remaining Distance
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock.fill")
-                        .font(.system(size: 9.5))
-                        .foregroundColor(fr24Yellow)
-                    Text("ETA \(state.etaText)")
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                if let etaDate = state.etaDate, etaDate > Date() {
-                    HStack(spacing: 3) {
-                        Text("剩餘")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.72))
-                        Text(timerInterval: Date()...etaDate, countsDown: true)
-                            .font(.system(size: 11, weight: .black, design: .monospaced))
-                            .foregroundColor(Color(red: 74/255, green: 222/255, blue: 128/255))
-                            .monospacedDigit()
-                            .frame(minWidth: 46, alignment: .trailing)
+                    VStack(alignment: .trailing, spacing: 0.5) {
+                        Text(state.destinationCity)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(brandBlue)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(state.destinationIata)
+                            .font(.system(size: 18, weight: .black, design: .monospaced))
+                            .foregroundColor(textPrimary)
                             .lineLimit(1)
                     }
                 }
 
-                Text("· \(state.remainingDistanceText)")
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.85))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                HStack {
+                    Text(state.originTerminalGate)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer()
+                    Text(state.destinationGateBelt)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(brandSky)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+
+            // 3. ETA + Native Continuous Countdown + Remaining Distance + Freshness
+            HStack(spacing: 6) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "clock.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(brandBlue)
+                    Text("ETA \(state.etaText)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(textPrimary)
+                        .lineLimit(1)
+                }
+
+                if let etaDate = state.etaDate, etaDate > Date() {
+                    HStack(spacing: 2.5) {
+                        Text("剩餘")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(textSecondary)
+                        Text(timerInterval: Date()...etaDate, countsDown: true)
+                            .font(.system(size: 10.5, weight: .black, design: .monospaced))
+                            .foregroundColor(Color(red: 22/255, green: 163/255, blue: 74/255))
+                            .monospacedDigit()
+                            .frame(maxWidth: 56, alignment: .leading)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                if isStale {
+                    Text("待更新")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(Color(red: 180/255, green: 83/255, blue: 9/255))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color(red: 254/255, green: 243/255, blue: 199/255))
+                        .clipShape(Capsule())
+                } else {
+                    HStack(spacing: 2) {
+                        Text(state.remainingDistanceText)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(textSecondary)
+                            .lineLimit(1)
+                        Text("·")
+                            .foregroundColor(textSecondary)
+                        Text(state.updatedAt, style: .relative)
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(cardSurface)
+            .padding(.vertical, 5.5)
+            .background(tileBg)
             .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(borderColor, lineWidth: 0.7))
 
-            // 4. Bottom 4-Column Real-Time Telemetry (ALT | SPD | V/S | HDG)
+            // 4. Bottom 4-Column Real-Time Telemetry (ALT | SPD | V/S | HDG) with Numeric Rolling Transition
             HStack(spacing: 5) {
-                telemetryCell(label: "ALT", value: state.altitudeText, color: fr24Yellow)
-                telemetryCell(label: "SPD", value: state.speedText, color: .cyan)
-                telemetryCell(label: "V/S", value: state.verticalSpeedText, color: Color(red: 74/255, green: 222/255, blue: 128/255))
-                telemetryCell(label: "HDG", value: state.headingText, color: .white)
+                telemetryCell(label: "ALT", value: state.altitudeText, color: brandBlue)
+                telemetryCell(label: "SPD", value: state.speedText, color: brandSky)
+                telemetryCell(label: "V/S", value: state.verticalSpeedText, color: Color(red: 22/255, green: 163/255, blue: 74/255))
+                telemetryCell(label: "HDG", value: state.headingText, color: textPrimary)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 11)
     }
 
     private func telemetryCell(label: String, value: String, color: Color) -> some View {
         VStack(spacing: 2) {
             Text(label)
                 .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(textSecondary)
                 .lineLimit(1)
             Text(value)
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundColor(color)
+                .contentTransition(.numericText())
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.68)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 5)
+        .padding(.vertical, 5.5)
         .padding(.horizontal, 3)
-        .background(cardSurface)
+        .background(tileBg)
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderColor, lineWidth: 0.7))
     }
 }

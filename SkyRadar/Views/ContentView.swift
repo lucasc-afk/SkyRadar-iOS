@@ -31,6 +31,7 @@ struct ContentView: View {
                 historicalTrack: vm.selectedDetails?.track ?? [],
                 mapStyle: settings.mapStyle,
                 colorMode: settings.colorMode,
+                markerStyle: settings.markerStyle,
                 showLabels: vm.filters.showLabels,
                 units: units,
                 cameraRequest: vm.cameraRequest,
@@ -52,7 +53,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TopSearchBarView(vm: vm, units: units)
 
-                    // Crisp Light Mode Live Status Pill / Error Banner
+                    // Crisp Pure White Status Strip
                     if let err = vm.apiError {
                         HStack(spacing: 5) {
                             Image(systemName: "exclamationmark.circle.fill")
@@ -60,27 +61,50 @@ struct ContentView: View {
                         }
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
                         .background(FR24Theme.red)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .clipShape(Capsule())
                     } else {
-                        HStack(spacing: 5) {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(FR24Theme.green)
-                            Text("60fps LIVE · \(vm.feedProvider) · \(UnitFormatter.formatTime(vm.lastUpdatedAt, units: units))")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundColor(FR24Theme.textPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                        HStack(spacing: 6) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(FR24Theme.green)
+                                    .frame(width: 6, height: 6)
+                                Text("LIVE · \(vm.feedProvider) · \(UnitFormatter.formatTime(vm.lastUpdatedAt, units: units))")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundColor(FR24Theme.textPrimary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.96))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(FR24Theme.divider, lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.08), radius: 5, y: 2)
+
+                            if let pinnedHex = liveActivity.pinnedHex {
+                                Button {
+                                    if let ac = vm.aircraftList.first(where: { $0.hex == pinnedHex }) {
+                                        vm.selectAircraft(ac, flyTo: true)
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "pin.fill")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                        Text("Live 追蹤中")
+                                            .font(.system(size: 10, weight: .heavy))
+                                    }
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(FR24Theme.brandBlue)
+                                    .clipShape(Capsule())
+                                    .shadow(color: FR24Theme.brandBlue.opacity(0.28), radius: 4, y: 2)
+                                }
+                            }
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.95))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(FR24Theme.divider, lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -94,10 +118,11 @@ struct ContentView: View {
                         Spacer()
                         MapControlsView(
                             mapStyle: settings.mapStyle,
+                            markerStyle: settings.markerStyle,
                             colorMode: settings.colorMode,
                             showLabels: vm.filters.showLabels,
                             isSyncing: vm.isSyncing,
-                            onOpenSettings: { showSettings = true },
+                            onCycleMarkerStyle: { settings.markerStyle = settings.markerStyle.next() },
                             onCycleMapStyle: { settings.mapStyle = settings.mapStyle.next() },
                             onToggleColorMode: {
                                 settings.colorMode = settings.colorMode == .fr24Yellow ? .altitude : .fr24Yellow
@@ -112,7 +137,7 @@ struct ContentView: View {
                     Spacer(minLength: 8)
                 }
 
-                // FR24 Classic Light Flight Bottom Sheet
+                // Clean Pure White Flight Bottom Sheet
                 if let ac = vm.selectedAircraft {
                     FlightBottomSheetView(
                         aircraft: ac,
@@ -128,12 +153,12 @@ struct ContentView: View {
                         onToggleFollow: { vm.followSelected.toggle() },
                         onClose: { vm.selectAircraft(nil) }
                     )
-                    .padding(.horizontal, 4)
-                    .padding(.bottom, 4)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // Fixed FR24 Deep Charcoal Bottom Tab Bar (#2A2C2E)
+                // Clean Pure White Bottom Navigation Bar
                 BottomTabBarView(
                     activeFiltersCount: vm.filters.activeCount,
                     favoritesAndAlertsCount: vm.favorites.count + vm.specialTrafficCount,
@@ -149,12 +174,14 @@ struct ContentView: View {
         .preferredColorScheme(.light)
         .onAppear {
             vm.startPolling()
+            vm.updateBackgroundKeepAliveState()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 vm.handleSceneBecameActive()
             } else if newPhase == .background {
                 vm.stopPolling()
+                vm.handleSceneEnteredBackground()
             }
         }
         .sheet(item: $vm.selectedAirport) { ap in
@@ -177,7 +204,7 @@ struct ContentView: View {
                 militaryCount: vm.militaryCount,
                 onClose: { showFilters = false }
             )
-            .presentationDetents([.fraction(0.84), .large])
+            .presentationDetents([.fraction(0.86), .large])
             .presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $showSettings) {
@@ -186,7 +213,7 @@ struct ContentView: View {
                 onUnitsChanged: { vm.syncLiveActivityAfterSettingsChange() },
                 onClose: { showSettings = false }
             )
-            .presentationDetents([.fraction(0.82), .large])
+            .presentationDetents([.fraction(0.86), .large])
             .presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $showFavoritesAlerts) {
@@ -195,7 +222,7 @@ struct ContentView: View {
                 units: settings.snapshot,
                 onClose: { showFavoritesAlerts = false }
             )
-            .presentationDetents([.fraction(0.78), .large])
+            .presentationDetents([.fraction(0.82), .large])
             .presentationDragIndicator(.hidden)
         }
     }

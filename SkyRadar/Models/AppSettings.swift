@@ -57,7 +57,7 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .classicLight: return "經典淺色 (FR24)"
+        case .classicLight: return "純淨淺色 (推薦)"
         case .satellite: return "衛星實景圖"
         case .satelliteHybrid: return "衛星混合圖"
         case .terrain: return "地形等高線圖"
@@ -67,7 +67,7 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
 
     var shortName: String {
         switch self {
-        case .classicLight: return "經典淺"
+        case .classicLight: return "淺色圖"
         case .satellite: return "衛星圖"
         case .satelliteHybrid: return "混合圖"
         case .terrain: return "地形圖"
@@ -78,6 +78,44 @@ enum MapStyleOption: String, CaseIterable, Identifiable {
     func next() -> MapStyleOption {
         let all = Self.allCases
         guard let idx = all.firstIndex(of: self) else { return .classicLight }
+        return all[(idx + 1) % all.count]
+    }
+}
+
+enum MapMarkerStyleOption: String, CaseIterable, Identifiable {
+    case silhouette = "silhouette"
+    case airlineLogo = "airline-logo"
+    case fullLabel = "full-label"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .silhouette: return "飛機剪影圖示"
+        case .airlineLogo: return "航空公司 Logo"
+        case .fullLabel: return "Logo + 航班號 + 高度"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .silhouette: return "剪影"
+        case .airlineLogo: return "Logo"
+        case .fullLabel: return "完整標籤"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .silhouette: return "airplane"
+        case .airlineLogo: return "building.2.crop.circle.fill"
+        case .fullLabel: return "tag.fill"
+        }
+    }
+
+    func next() -> MapMarkerStyleOption {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .silhouette }
         return all[(idx + 1) % all.count]
     }
 }
@@ -95,6 +133,18 @@ struct UnitSettingsSnapshot: Hashable {
     var distance: DistanceUnit
     var temperature: TemperatureUnit
     var timeFormat: TimeFormatOption
+
+    static func readFromDefaults() -> UnitSettingsSnapshot {
+        let ud = UserDefaults.standard
+        return UnitSettingsSnapshot(
+            altitude: AltitudeUnit(rawValue: ud.string(forKey: "skyradar_unit_altitude") ?? "") ?? .ft,
+            speed: SpeedUnit(rawValue: ud.string(forKey: "skyradar_unit_speed") ?? "") ?? .kt,
+            verticalSpeed: VerticalSpeedUnit(rawValue: ud.string(forKey: "skyradar_unit_vspeed") ?? "") ?? .fpm,
+            distance: DistanceUnit(rawValue: ud.string(forKey: "skyradar_unit_distance") ?? "") ?? .km,
+            temperature: TemperatureUnit(rawValue: ud.string(forKey: "skyradar_unit_temp") ?? "") ?? .celsius,
+            timeFormat: TimeFormatOption(rawValue: ud.string(forKey: "skyradar_unit_time") ?? "") ?? .h24
+        )
+    }
 }
 
 final class AppSettingsStore: ObservableObject {
@@ -120,6 +170,13 @@ final class AppSettingsStore: ObservableObject {
         didSet { objectWillChange.send() }
     }
     @AppStorage("skyradar_color_mode") var colorModeRaw: String = ColorModeOption.fr24Yellow.rawValue {
+        didSet { objectWillChange.send() }
+    }
+    @AppStorage("skyradar_marker_style") var markerStyleRaw: String = MapMarkerStyleOption.silhouette.rawValue {
+        didSet { objectWillChange.send() }
+    }
+    /// Optional background location keep-alive for Live Activity telemetry updates (default OFF to save battery)
+    @AppStorage("skyradar_bg_keepalive") var backgroundKeepAliveEnabled: Bool = false {
         didSet { objectWillChange.send() }
     }
 
@@ -155,6 +212,10 @@ final class AppSettingsStore: ObservableObject {
         get { ColorModeOption(rawValue: colorModeRaw) ?? .fr24Yellow }
         set { colorModeRaw = newValue.rawValue }
     }
+    var markerStyle: MapMarkerStyleOption {
+        get { MapMarkerStyleOption(rawValue: markerStyleRaw) ?? .silhouette }
+        set { markerStyleRaw = newValue.rawValue }
+    }
 
     var snapshot: UnitSettingsSnapshot {
         UnitSettingsSnapshot(
@@ -178,12 +239,24 @@ final class AppSettingsStore: ObservableObject {
 }
 
 struct FilterState: Equatable {
+    static let aircraftTypePresets: [(id: String, label: String)] = [
+        ("ALL", "全部機型"),
+        ("B787", "B787"),
+        ("B737", "B737"),
+        ("A320", "A320"),
+        ("A220", "A220"),
+        ("A350", "A350"),
+        ("A380", "A380"),
+        ("HELI", "直升機")
+    ]
+
     var militaryOnly: Bool = false
     var minAltitudeFt: Double = 0
     var maxAltitudeFt: Double = 50000
     var minSpeedKt: Double = 0
     var maxSpeedKt: Double = 700
     var showLabels: Bool = false
+    var aircraftTypeFilter: String = "ALL"
 
     var activeCount: Int {
         var c = 0
@@ -191,7 +264,23 @@ struct FilterState: Equatable {
         if minAltitudeFt > 0 || maxAltitudeFt < 50000 { c += 1 }
         if minSpeedKt > 0 || maxSpeedKt < 700 { c += 1 }
         if showLabels { c += 1 }
+        if aircraftTypeFilter != "ALL" { c += 1 }
         return c
+    }
+
+    func matchesAircraftType(_ ac: Aircraft) -> Bool {
+        guard aircraftTypeFilter != "ALL" else { return true }
+        let t = (ac.aircraftType ?? "").uppercased()
+        switch aircraftTypeFilter {
+        case "B787": return t.hasPrefix("B78")
+        case "B737": return t.hasPrefix("B73") || t.hasPrefix("B38") || t.hasPrefix("B39")
+        case "A320": return t.hasPrefix("A31") || t.hasPrefix("A32") || t.hasPrefix("A20N") || t.hasPrefix("A21N")
+        case "A220": return t.hasPrefix("BCS") || t == "A220"
+        case "A350": return t.hasPrefix("A35")
+        case "A380": return t.hasPrefix("A38")
+        case "HELI": return ac.aircraftClass == .helicopter
+        default: return t.contains(aircraftTypeFilter)
+        }
     }
 }
 
@@ -202,5 +291,7 @@ struct FavoriteFlight: Identifiable, Codable, Hashable {
     let registration: String?
     let aircraftType: String?
     let airline: String?
+    var originIata: String? = nil
+    var destIata: String? = nil
     let addedAt: Date
 }

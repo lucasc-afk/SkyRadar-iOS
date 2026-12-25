@@ -24,40 +24,43 @@ struct FavoritesAlertsSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Charcoal Header
+            // Clean Pure White Header
             HStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 16))
+                HStack(spacing: 9) {
+                    Image(systemName: "star.circle.fill")
+                        .font(.system(size: 22))
                         .foregroundColor(FR24Theme.yellow)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("我的收藏、警戒與焦點航班")
-                            .font(.system(size: 14, weight: .heavy))
-                            .foregroundColor(FR24Theme.yellow)
+                        Text("追蹤收藏與雷達警戒")
+                            .font(.system(size: 15, weight: .heavy))
+                            .foregroundColor(FR24Theme.textPrimary)
                         Text("收藏 \(vm.favorites.count) · 緊急 \(emergencies.count) · 軍機 \(military.count)")
                             .font(.system(size: 10.5))
-                            .foregroundColor(Color.white.opacity(0.8))
+                            .foregroundColor(FR24Theme.textSecondary)
                     }
                 }
                 Spacer()
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(FR24Theme.textSecondary)
                         .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.14))
+                        .background(FR24Theme.surfaceSubtle)
                         .clipShape(Circle())
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(FR24Theme.charcoal)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(Color.white)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(FR24Theme.divider).frame(height: 1)
+            }
 
             // 3-Tab Switcher
             HStack(spacing: 4) {
-                tabPill(.favorites, title: "收藏 (\(vm.favorites.count))", activeBg: FR24Theme.charcoal, activeFg: FR24Theme.yellow)
-                tabPill(.alerts, title: "警戒 (\(emergencies.count + military.count))", activeBg: FR24Theme.sky, activeFg: .white)
-                tabPill(.spotlight, title: "熱門 (\(spotlight.count))", activeBg: Color(hex: 0xF59E0B), activeFg: .white)
+                tabPill(.favorites, title: "收藏 (\(vm.favorites.count))", activeBg: FR24Theme.brandBlue)
+                tabPill(.alerts, title: "警戒 (\(emergencies.count + military.count))", activeBg: FR24Theme.red)
+                tabPill(.spotlight, title: "熱門 (\(spotlight.count))", activeBg: FR24Theme.brandSky)
             }
             .padding(4)
             .background(Color.white)
@@ -71,13 +74,15 @@ struct FavoritesAlertsSheetView: View {
                     switch tab {
                     case .favorites:
                         if vm.favorites.isEmpty {
-                            VStack(spacing: 6) {
-                                Image(systemName: "star").font(.system(size: 24)).foregroundColor(.gray)
-                                Text("尚未收藏任何航班或機身")
-                                    .font(.system(size: 13, weight: .heavy))
+                            VStack(spacing: 7) {
+                                Image(systemName: "star.slash")
+                                    .font(.system(size: 26))
+                                    .foregroundColor(FR24Theme.textSecondary.opacity(0.6))
+                                Text("尚未收藏任何航班")
+                                    .font(.system(size: 13.5, weight: .heavy))
                                     .foregroundColor(FR24Theme.textPrimary)
-                                Text("點選地圖上任意飛機後，按下詳情卡右上角星號即可加入追蹤。")
-                                    .font(.system(size: 11))
+                                Text("點選地圖上的飛機後按下星號加入 Watchlist，即可在此一鍵定位或直接啟動 Live Activity。")
+                                    .font(.system(size: 11.5))
                                     .foregroundColor(FR24Theme.textSecondary)
                                     .multilineTextAlignment(.center)
                             }
@@ -88,68 +93,7 @@ struct FavoritesAlertsSheetView: View {
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
                         } else {
                             ForEach(vm.favorites) { fav in
-                                let live = vm.aircraftList.first(where: { $0.hex == fav.hex })
-                                HStack {
-                                    Button {
-                                        if let live {
-                                            vm.selectAircraft(live, flyTo: true)
-                                            onClose()
-                                        }
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 5) {
-                                                Text(live?.displayPrimaryIdent ?? fav.callsign)
-                                                    .font(.system(size: 13.5, weight: .black, design: .monospaced))
-                                                    .foregroundColor(FR24Theme.textPrimary)
-                                                if let t = fav.aircraftType {
-                                                    Text(t)
-                                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                                        .padding(.horizontal, 5)
-                                                        .padding(.vertical, 1)
-                                                        .background(FR24Theme.background)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                                                        .foregroundColor(FR24Theme.textPrimary)
-                                                }
-                                                Text(live != nil ? "雷達範圍內" : "範圍外")
-                                                    .font(.system(size: 9, weight: .bold))
-                                                    .foregroundColor(live != nil ? FR24Theme.green : FR24Theme.textSecondary)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(live != nil ? FR24Theme.greenBg : FR24Theme.background)
-                                                    .clipShape(Capsule())
-                                            }
-                                            Text("\(fav.airline ?? "Saved Aircraft") · \(fav.registration ?? fav.hex.uppercased())")
-                                                .font(.system(size: 10.5))
-                                                .foregroundColor(FR24Theme.textSecondary)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    Spacer()
-                                    if let live {
-                                        VStack(alignment: .trailing, spacing: 1) {
-                                            Text(UnitFormatter.formatAltitudeShort(altFt: live.altBaroFt ?? live.altGeomFt, isGround: live.isOnGround, units: units))
-                                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                                .foregroundColor(FR24Theme.textPrimary)
-                                            Text(UnitFormatter.formatSpeed(live.gsKt, units: units))
-                                                .font(.system(size: 9.5, design: .monospaced))
-                                                .foregroundColor(FR24Theme.textSecondary)
-                                        }
-                                    }
-                                    Button {
-                                        vm.removeFavorite(hex: fav.hex)
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 13))
-                                            .foregroundColor(FR24Theme.red)
-                                            .padding(7)
-                                            .background(FR24Theme.redBg)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    }
-                                }
-                                .padding(11)
-                                .background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
+                                favoriteRow(fav)
                             }
                         }
 
@@ -163,7 +107,7 @@ struct FavoritesAlertsSheetView: View {
                             }
                         }
 
-                        sectionHeader("軍機／政府專機 (dbFlags & 1 · 無遮蔽)", color: FR24Theme.sky)
+                        sectionHeader("軍機／政府專機 (dbFlags & 1 · 無遮蔽)", color: FR24Theme.brandSky)
                         if military.isEmpty {
                             emptyRow("目前範圍內未偵測到軍機／政府專機，可縮小地圖擴大搜尋半徑。")
                         } else {
@@ -189,14 +133,123 @@ struct FavoritesAlertsSheetView: View {
         .background(FR24Theme.background)
     }
 
-    private func tabPill(_ target: Tab, title: String, activeBg: Color, activeFg: Color) -> some View {
+    private func favoriteRow(_ fav: FavoriteFlight) -> some View {
+        let live = vm.aircraftList.first(where: { $0.hex == fav.hex })
+        let isPinned = vm.liveActivity.isPinned(fav.hex)
+        let originCode = live?.fr24Origin ?? fav.originIata
+        let destCode = live?.fr24Dest ?? fav.destIata
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Button {
+                    if let live {
+                        vm.selectAircraft(live, flyTo: true)
+                        onClose()
+                    } else {
+                        Task {
+                            if let fetched = await AviationAPIService.shared.fetchAircraftByHex(fav.hex) {
+                                vm.selectAircraft(fetched, flyTo: true)
+                                onClose()
+                            }
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(live?.displayPrimaryIdent ?? fav.callsign)
+                                .font(.system(size: 14, weight: .black, design: .monospaced))
+                                .foregroundColor(FR24Theme.textPrimary)
+                            if let t = live?.aircraftType ?? fav.aircraftType {
+                                Text(t)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(FR24Theme.background)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    .foregroundColor(FR24Theme.textPrimary)
+                            }
+                            Text(live != nil ? "雷達範圍內" : "全球追蹤")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(live != nil ? FR24Theme.green : FR24Theme.brandSky)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(live != nil ? FR24Theme.greenBg : FR24Theme.skyBg)
+                                .clipShape(Capsule())
+                        }
+
+                        if let o = originCode, let d = destCode, !o.isEmpty, !d.isEmpty {
+                            Text("\(AirportLookup.cityAndCode(iata: o)) → \(AirportLookup.cityAndCode(iata: d))")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(FR24Theme.brandBlue)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+
+                        Text("\(fav.airline ?? "Watchlist Aircraft") · \(fav.registration ?? fav.hex.uppercased())")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(FR24Theme.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                if let live {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(UnitFormatter.formatAltitudeShort(altFt: live.altBaroFt ?? live.altGeomFt, isGround: live.isOnGround, units: units))
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(FR24Theme.textPrimary)
+                        Text(UnitFormatter.formatSpeed(live.gsKt, units: units))
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundColor(FR24Theme.textSecondary)
+                    }
+                }
+            }
+
+            // 1-Tap Watchlist Actions: Start/Stop Live Activity & Remove
+            HStack(spacing: 8) {
+                Button {
+                    vm.toggleLiveActivityForFavorite(fav)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: isPinned ? "pin.slash.fill" : "pin.fill")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text(isPinned ? "停止 Live Activity" : "一鍵啟動 Live Activity")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundColor(isPinned ? .white : FR24Theme.brandBlue)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(isPinned ? FR24Theme.green : FR24Theme.skyBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+
+                Button {
+                    vm.removeFavorite(hex: fav.hex)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(FR24Theme.red)
+                        .frame(width: 34, height: 30)
+                        .background(FR24Theme.redBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(isPinned ? FR24Theme.green.opacity(0.5) : FR24Theme.divider, lineWidth: 1))
+    }
+
+    private func tabPill(_ target: Tab, title: String, activeBg: Color) -> some View {
         let active = tab == target
         return Button { tab = target } label: {
             Text(title)
                 .font(.system(size: 11, weight: .heavy))
-                .foregroundColor(active ? activeFg : FR24Theme.textSecondary)
+                .foregroundColor(active ? .white : FR24Theme.textSecondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
+                .padding(.vertical, 7.5)
                 .background(active ? activeBg : .clear)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .lineLimit(1)
@@ -224,12 +277,13 @@ struct FavoritesAlertsSheetView: View {
     }
 
     private func aircraftRow(_ ac: Aircraft, highlightRed: Bool) -> some View {
-        Button {
-            vm.selectAircraft(ac, flyTo: true)
-            onClose()
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+        let isPinned = vm.liveActivity.isPinned(ac.hex)
+        return HStack(spacing: 8) {
+            Button {
+                vm.selectAircraft(ac, flyTo: true)
+                onClose()
+            } label: {
+                VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 5) {
                         Text(ac.displayPrimaryIdent)
                             .font(.system(size: 13.5, weight: .black, design: .monospaced))
@@ -243,31 +297,48 @@ struct FavoritesAlertsSheetView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                 .foregroundColor(FR24Theme.textPrimary)
                         }
-                        if let o = ac.fr24Origin, let d = ac.fr24Dest {
-                            Text("\(o) → \(d)")
-                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(FR24Theme.blue)
-                        }
                     }
+
+                    if let o = ac.fr24Origin, let d = ac.fr24Dest, !o.isEmpty, !d.isEmpty {
+                        Text("\(AirportLookup.cityAndCode(iata: o)) → \(AirportLookup.cityAndCode(iata: d))")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(FR24Theme.brandBlue)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+
                     Text(highlightRed ? (ac.emergencyBannerText ?? "EMERGENCY") : (ac.ownOp ?? ac.desc ?? ac.registration ?? ac.hex.uppercased()))
                         .font(.system(size: 10.5))
                         .foregroundColor(highlightRed ? FR24Theme.red : FR24Theme.textSecondary)
                         .lineLimit(1)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(UnitFormatter.formatAltitudeShort(altFt: ac.altBaroFt ?? ac.altGeomFt, isGround: ac.isOnGround, units: units))
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(FR24Theme.textPrimary)
-                    Text(UnitFormatter.formatSpeed(ac.gsKt, units: units))
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundColor(FR24Theme.textSecondary)
-                }
             }
-            .padding(11)
-            .background(highlightRed ? FR24Theme.redBg : Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(highlightRed ? FR24Theme.red.opacity(0.4) : FR24Theme.divider, lineWidth: 1))
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(UnitFormatter.formatAltitudeShort(altFt: ac.altBaroFt ?? ac.altGeomFt, isGround: ac.isOnGround, units: units))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(FR24Theme.textPrimary)
+                Text(UnitFormatter.formatSpeed(ac.gsKt, units: units))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundColor(FR24Theme.textSecondary)
+            }
+
+            Button {
+                vm.toggleLiveActivity(for: ac)
+            } label: {
+                Image(systemName: isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(isPinned ? .white : FR24Theme.brandBlue)
+                    .frame(width: 32, height: 32)
+                    .background(isPinned ? FR24Theme.green : FR24Theme.skyBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+            }
         }
+        .padding(11)
+        .background(highlightRed ? FR24Theme.redBg : Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(highlightRed ? FR24Theme.red.opacity(0.4) : FR24Theme.divider, lineWidth: 1))
     }
 }

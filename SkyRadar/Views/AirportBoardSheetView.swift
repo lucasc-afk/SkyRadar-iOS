@@ -35,20 +35,20 @@ struct AirportBoardSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Fixed Deep Charcoal Header (#2A2C2E)
+            // Pure White Minimalist Header
             VStack(spacing: 6) {
                 Capsule()
-                    .fill(Color.white.opacity(0.28))
+                    .fill(Color(hex: 0xCBD5E1))
                     .frame(width: 38, height: 4)
                     .padding(.top, 8)
 
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            Text(airport.countryFlag).font(.system(size: 15))
+                        HStack(spacing: 6) {
+                            Text(airport.countryFlag).font(.system(size: 16))
                             Text(airport.name)
-                                .font(.system(size: 15, weight: .heavy))
-                                .foregroundColor(FR24Theme.yellow)
+                                .font(.system(size: 15.5, weight: .heavy))
+                                .foregroundColor(FR24Theme.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
@@ -56,16 +56,16 @@ struct AirportBoardSheetView: View {
                         HStack(spacing: 5) {
                             Text("\(airport.iata) / \(airport.icao)")
                                 .fontWeight(.heavy)
-                                .foregroundColor(.white)
-                            Text("|").foregroundColor(.gray)
+                                .foregroundColor(FR24Theme.brandBlue)
+                            Text("|").foregroundColor(FR24Theme.divider)
                             Text("\(UnitFormatter.formatTime(Date(), units: units, timezoneId: airport.timezone)) LT")
-                            Text("|").foregroundColor(.gray)
+                            Text("|").foregroundColor(FR24Theme.divider)
                             Text(UnitFormatter.formatDateShort(Date(), timezoneId: airport.timezone))
-                            Text("|").foregroundColor(.gray)
+                            Text("|").foregroundColor(FR24Theme.divider)
                             Text(elevDisplay)
                         }
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Color.white.opacity(0.85))
+                        .foregroundColor(FR24Theme.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     }
@@ -78,17 +78,17 @@ struct AirportBoardSheetView: View {
                         } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(loading ? FR24Theme.yellow : .white)
+                                .foregroundColor(loading ? FR24Theme.brandBlue : FR24Theme.textSecondary)
                                 .frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.12))
+                                .background(FR24Theme.surfaceSubtle)
                                 .clipShape(Circle())
                         }
                         Button(action: onClose) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(FR24Theme.textSecondary)
                                 .frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.12))
+                                .background(FR24Theme.surfaceSubtle)
                                 .clipShape(Circle())
                         }
                     }
@@ -96,9 +96,12 @@ struct AirportBoardSheetView: View {
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
-            .background(FR24Theme.charcoal)
+            .background(Color.white)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(FR24Theme.divider).frame(height: 1)
+            }
 
-            // Main Light Mode Content (#F4F5F7 / #FFFFFF)
+            // Main Clean Light Mode Content
             ScrollView(.vertical, showsIndicators: false) {
                 switch tab {
                 case .general:
@@ -113,7 +116,7 @@ struct AirportBoardSheetView: View {
             }
             .background(FR24Theme.background)
 
-            // Fixed 4-Tab Charcoal Bottom Bar (#2A2C2E)
+            // Pure White 4-Tab Bottom Bar
             HStack(spacing: 0) {
                 airportTabButton(.general, icon: "safari.fill", count: nil)
                 airportTabButton(.departures, icon: "airplane.departure", count: board?.departures.count)
@@ -122,7 +125,10 @@ struct AirportBoardSheetView: View {
             }
             .padding(.top, 6)
             .padding(.bottom, 6)
-            .background(FR24Theme.charcoal.ignoresSafeArea(edges: .bottom))
+            .background(Color.white.ignoresSafeArea(edges: .bottom))
+            .overlay(alignment: .top) {
+                Rectangle().fill(FR24Theme.divider).frame(height: 0.8)
+            }
         }
         .background(FR24Theme.background)
         .task(id: airport.icao) {
@@ -151,7 +157,7 @@ struct AirportBoardSheetView: View {
                         .foregroundColor(FR24Theme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 150)
-                .background(Color(hex: 0xE5E7EB))
+                .background(FR24Theme.surfaceSubtle)
             } else if !photos.isEmpty {
                 ZStack(alignment: .bottom) {
                     TabView(selection: $photoIdx) {
@@ -160,7 +166,7 @@ struct AirportBoardSheetView: View {
                                 if case .success(let img) = phase {
                                     img.resizable().aspectRatio(contentMode: .fill).frame(height: 162).clipped()
                                 } else {
-                                    Color(hex: 0xE5E7EB)
+                                    FR24Theme.surfaceSubtle
                                 }
                             }
                             .tag(idx)
@@ -171,7 +177,7 @@ struct AirportBoardSheetView: View {
 
                     if let cur = photos.indices.contains(photoIdx) ? photos[photoIdx] : photos.first {
                         HStack {
-                            Image(systemName: "camera.fill").foregroundColor(FR24Theme.yellow).font(.system(size: 10))
+                            Image(systemName: "camera.fill").foregroundColor(.white).font(.system(size: 10))
                             Text("\(cur.caption) · © \(cur.credit)")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(.white)
@@ -185,16 +191,15 @@ struct AirportBoardSheetView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom))
                     }
                 }
             }
 
-            // 3-Column Light Gray Weather Card + Expandable More weather & METAR
+            // 3-Column Clean White Weather Card + Expandable METAR
             VStack(spacing: 0) {
                 let m = board?.metar
                 HStack(spacing: 0) {
-                    // Conditions
                     VStack(spacing: 5) {
                         Image(systemName: weatherSymbol(wx: m?.wxString, cat: m?.flightCategory))
                             .font(.system(size: 22))
@@ -213,7 +218,6 @@ struct AirportBoardSheetView: View {
 
                     Divider()
 
-                    // Temperature
                     VStack(spacing: 5) {
                         Image(systemName: "thermometer.medium")
                             .font(.system(size: 18))
@@ -231,16 +235,14 @@ struct AirportBoardSheetView: View {
 
                     Divider()
 
-                    // Wind with rotating directional arrow
                     VStack(spacing: 5) {
                         Image(systemName: "location.north.fill")
                             .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(FR24Theme.blue)
+                            .foregroundColor(FR24Theme.brandBlue)
                             .rotationEffect(.degrees(Double(m?.windDir ?? 0)))
                             .frame(width: 24, height: 24)
-                            .background(Color.white)
+                            .background(FR24Theme.skyBg)
                             .clipShape(Circle())
-                            .overlay(Circle().stroke(FR24Theme.divider, lineWidth: 1))
                         Text(UnitFormatter.formatSpeed(m?.windSpeedKt, units: units))
                             .font(.system(size: 12, weight: .heavy, design: .monospaced))
                             .foregroundColor(FR24Theme.textPrimary)
@@ -254,7 +256,7 @@ struct AirportBoardSheetView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                 }
-                .background(FR24Theme.background.opacity(0.75))
+                .background(Color.white)
 
                 Divider()
 
@@ -272,7 +274,7 @@ struct AirportBoardSheetView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(Color.white)
+                    .background(FR24Theme.background.opacity(0.6))
                 }
 
                 if metarExpanded, let m = board?.metar {
@@ -286,11 +288,12 @@ struct AirportBoardSheetView: View {
                         if let raw = m.rawMetar {
                             Text(raw)
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundColor(FR24Theme.yellow)
+                                .foregroundColor(FR24Theme.brandBlue)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(9)
-                                .background(FR24Theme.charcoal)
+                                .background(FR24Theme.skyBg.opacity(0.5))
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(FR24Theme.brandBlue.opacity(0.2), lineWidth: 1))
                         }
                     }
                     .padding(.horizontal, 12)
@@ -298,13 +301,12 @@ struct AirportBoardSheetView: View {
                     .background(Color.white)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(FR24Theme.divider, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
             .padding(.horizontal, 12)
 
             // 4 Professional Accordions
             VStack(spacing: 8) {
-                // 1. DISRUPTIONS
                 accordionSection(
                     title: "DISRUPTIONS",
                     icon: "exclamationmark.triangle.fill",
@@ -336,11 +338,10 @@ struct AirportBoardSheetView: View {
                     }
                 }
 
-                // 2. LATEST EVENTS
                 accordionSection(
                     title: "LATEST EVENTS",
                     icon: "antenna.radiowaves.left.and.right",
-                    iconColor: FR24Theme.blue,
+                    iconColor: FR24Theme.brandBlue,
                     badge: nil,
                     isOpen: $openEvents
                 ) {
@@ -365,7 +366,6 @@ struct AirportBoardSheetView: View {
                     }
                 }
 
-                // 3. AIRPORT STATISTICS (LAST 7 DAYS)
                 accordionSection(
                     title: "AIRPORT STATISTICS (LAST 7 DAYS)",
                     icon: "chart.bar.fill",
@@ -377,16 +377,15 @@ struct AirportBoardSheetView: View {
                         HStack(spacing: 8) {
                             statCard("準點率", st.onTimePct.map { "\($0)%" } ?? "—", FR24Theme.green)
                             statCard("延誤班次", "\(st.delayedCount)", Color(hex: 0xD97706))
-                            statCard("即時追蹤", "\(st.liveAirborneCount + st.onGroundCount)", FR24Theme.blue)
+                            statCard("即時追蹤", "\(st.liveAirborneCount + st.onGroundCount)", FR24Theme.brandBlue)
                         }
                     }
                 }
 
-                // 4. AIRPORT & RUNWAY DETAILS
                 accordionSection(
                     title: "AIRPORT & RUNWAY DETAILS",
                     icon: "info.circle.fill",
-                    iconColor: FR24Theme.charcoal,
+                    iconColor: FR24Theme.brandBlue,
                     badge: nil,
                     isOpen: $openRunways
                 ) {
@@ -396,10 +395,10 @@ struct AirportBoardSheetView: View {
                                 HStack {
                                     Text(rw.designation)
                                         .font(.system(size: 11, weight: .black, design: .monospaced))
-                                        .foregroundColor(FR24Theme.yellow)
+                                        .foregroundColor(FR24Theme.brandBlue)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
-                                        .background(FR24Theme.charcoal)
+                                        .background(FR24Theme.skyBg)
                                         .clipShape(RoundedRectangle(cornerRadius: 5))
 
                                     Text(rw.surface)
@@ -441,7 +440,7 @@ struct AirportBoardSheetView: View {
         }
     }
 
-    // MARK: - Tabs 2 & 3: Departures / Arrivals with In-Place Accordion
+    // MARK: - Tabs 2 & 3: Departures / Arrivals
 
     private func scheduleListView(_ rows: [AirportBoardFlight], mode: AirportTab) -> some View {
         Group {
@@ -462,6 +461,7 @@ struct AirportBoardSheetView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         let isOpen = expandedRowId == row.id
+                        let cityDisplay = AirportLookup.cityName(for: row.otherIata, fallback: row.otherCity)
                         VStack(spacing: 0) {
                             Button {
                                 withAnimation(.easeInOut(duration: 0.22)) {
@@ -469,7 +469,6 @@ struct AirportBoardSheetView: View {
                                 }
                             } label: {
                                 HStack(spacing: 8) {
-                                    // Left: Time + colored dot + status
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(row.displayTime)
                                             .font(.system(size: 13, weight: .black, design: .monospaced))
@@ -488,26 +487,19 @@ struct AirportBoardSheetView: View {
                                     }
                                     .frame(width: 56, alignment: .leading)
 
-                                    // Airline Logo
                                     AirlineLogoView(iata: row.airlineIata, fallback: row.airlineName)
 
-                                    // City [IATA] + Flight [Type]
                                     VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 3) {
-                                            Text(row.otherCity)
-                                                .font(.system(size: 12.5, weight: .bold))
-                                                .foregroundColor(FR24Theme.textPrimary)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.75)
-                                            Text("[\(row.otherIata)]")
-                                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                                .foregroundColor(FR24Theme.textSecondary)
-                                                .lineLimit(1)
-                                        }
+                                        Text("\(cityDisplay) (\(row.otherIata))")
+                                            .font(.system(size: 12.5, weight: .bold))
+                                            .foregroundColor(FR24Theme.textPrimary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+
                                         HStack(spacing: 4) {
                                             Text(row.iataFlight)
                                                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                                .foregroundColor(FR24Theme.charcoal)
+                                                .foregroundColor(FR24Theme.brandBlue)
                                                 .lineLimit(1)
                                             if row.aircraftType != "—" {
                                                 Text(row.aircraftType)
@@ -527,16 +519,15 @@ struct AirportBoardSheetView: View {
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                                    // Right: LIVE Badge + Altitude/Speed subtitle
                                     VStack(alignment: .trailing, spacing: 2) {
                                         if row.isLive {
                                             Text("✈ LIVE")
                                                 .font(.system(size: 9, weight: .black, design: .monospaced))
-                                                .foregroundColor(FR24Theme.textPrimary)
-                                                .padding(.horizontal, 5)
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(FR24Theme.yellow)
-                                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                                .background(FR24Theme.brandBlue)
+                                                .clipShape(Capsule())
                                             if let alt = row.altFt {
                                                 Text("\(UnitFormatter.formatAltitudeShort(altFt: alt, isGround: false, units: units)) · \(UnitFormatter.formatSpeed(row.gsKt, units: units))")
                                                     .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
@@ -615,10 +606,10 @@ struct AirportBoardSheetView: View {
                                         if let reg = ac.registration {
                                             Text(reg)
                                                 .font(.system(size: 9.5, weight: .black, design: .monospaced))
-                                                .foregroundColor(FR24Theme.textPrimary)
+                                                .foregroundColor(FR24Theme.brandBlue)
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 1)
-                                                .background(FR24Theme.yellow)
+                                                .background(FR24Theme.skyBg)
                                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                         }
                                     }
@@ -663,7 +654,7 @@ struct AirportBoardSheetView: View {
         } label: {
             VStack(spacing: 3) {
                 Rectangle()
-                    .fill(active ? FR24Theme.yellow : .clear)
+                    .fill(active ? FR24Theme.brandBlue : .clear)
                     .frame(height: 2.5)
                     .padding(.horizontal, 10)
                 Image(systemName: icon)
@@ -673,7 +664,7 @@ struct AirportBoardSheetView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            .foregroundColor(active ? FR24Theme.yellow : Color.white.opacity(0.8))
+            .foregroundColor(active ? FR24Theme.brandBlue : FR24Theme.textSecondary)
             .frame(maxWidth: .infinity)
         }
     }
@@ -757,7 +748,7 @@ struct AirportBoardSheetView: View {
 
     private func weatherColor(wx: String?, cat: String?) -> Color {
         let s = "\(wx ?? "") \(cat ?? "")".uppercased()
-        if s.contains("RA") || s.contains("SH") || s.contains("TS") { return FR24Theme.blue }
+        if s.contains("RA") || s.contains("SH") || s.contains("TS") { return FR24Theme.brandBlue }
         if s.contains("BR") || s.contains("FG") || s.contains("MVFR") || s.contains("IFR") { return FR24Theme.textSecondary }
         return Color(hex: 0xF59E0B)
     }
@@ -804,9 +795,9 @@ private struct AirlineLogoView: View {
     private var monogramBox: some View {
         Text(String((iata ?? fallback).prefix(2)).uppercased())
             .font(.system(size: 10, weight: .black, design: .monospaced))
-            .foregroundColor(FR24Theme.charcoal)
+            .foregroundColor(FR24Theme.brandBlue)
             .frame(width: 28, height: 28)
-            .background(FR24Theme.background)
+            .background(FR24Theme.skyBg)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(FR24Theme.divider, lineWidth: 1))
     }
@@ -842,7 +833,7 @@ private struct FlightRowAccordionDetailView: View {
                                     if case .success(let img) = phase {
                                         img.resizable().aspectRatio(contentMode: .fill).frame(height: 140).clipped()
                                     } else {
-                                        Color(hex: 0xE5E7EB)
+                                        FR24Theme.surfaceSubtle
                                     }
                                 }
                                 .tag(idx)
@@ -853,7 +844,7 @@ private struct FlightRowAccordionDetailView: View {
 
                         if let cur = photos.indices.contains(photoIdx) ? photos[photoIdx] : photos.first {
                             HStack {
-                                Image(systemName: "camera.fill").foregroundColor(FR24Theme.yellow).font(.system(size: 9.5))
+                                Image(systemName: "camera.fill").foregroundColor(.white).font(.system(size: 9.5))
                                 Text("© \(cur.photographer) · \(cur.source)")
                                     .font(.system(size: 9.5))
                                     .foregroundColor(.white)
@@ -867,7 +858,7 @@ private struct FlightRowAccordionDetailView: View {
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                            .background(LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom))
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -881,7 +872,6 @@ private struct FlightRowAccordionDetailView: View {
                     timeCol("SCHEDULED ARR", UnitFormatter.formatTime(details?.times?.arrScheduled, units: units, timezoneId: details?.route?.destination?.timezone), FR24Theme.textPrimary)
                 }
 
-                // STATUS bar
                 HStack {
                     Text("STATUS")
                         .font(.system(size: 9.5, weight: .bold))
@@ -899,7 +889,6 @@ private struct FlightRowAccordionDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(FR24Theme.divider, lineWidth: 1))
 
-                // FR24 Metadata Grid
                 let reg = details?.airframe.registration ?? row.registration ?? "—"
                 let acType = details?.aircraftType ?? row.aircraftType
                 let fullModel = details?.airframe.fullModel ?? (row.aircraftDesc.isEmpty ? acType : row.aircraftDesc)
@@ -915,10 +904,10 @@ private struct FlightRowAccordionDetailView: View {
                                 if reg != "—" {
                                     Text(reg)
                                         .font(.system(size: 10, weight: .black, design: .monospaced))
-                                        .foregroundColor(FR24Theme.textPrimary)
+                                        .foregroundColor(FR24Theme.brandBlue)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
-                                        .background(FR24Theme.yellow)
+                                        .background(FR24Theme.skyBg)
                                         .clipShape(RoundedRectangle(cornerRadius: 4))
                                 }
                             }
@@ -949,14 +938,13 @@ private struct FlightRowAccordionDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(FR24Theme.divider, lineWidth: 1))
 
-                // View on Map CTA
                 Button(action: onViewOnMap) {
                     Label(row.isLive ? "在地圖上即時追蹤此航班" : "在地圖上查看此航班", systemImage: "mappin.and.ellipse")
                         .font(.system(size: 12, weight: .heavy))
-                        .foregroundColor(FR24Theme.yellow)
+                        .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(FR24Theme.charcoal)
+                        .background(FR24Theme.brandBlue)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
             }

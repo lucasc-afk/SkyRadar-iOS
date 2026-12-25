@@ -8,19 +8,16 @@ struct TopSearchBarView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            // FR24 Classic White Search Bar (375pt iPhone 13 mini tuned)
+            // Pure White Minimalist Search Bar with Modern SkyRadar Brand Logo
             HStack(spacing: 8) {
-                Circle()
-                    .fill(FR24Theme.yellow)
-                    .frame(width: 9, height: 9)
-                    .overlay(Circle().stroke(Color(hex: 0xD97706), lineWidth: 1))
+                SkyRadarBrandLogo(size: 26)
 
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(FR24Theme.textSecondary)
 
                 TextField(
-                    "搜尋航班號、機型 (B787/A220) 或註冊號",
+                    "搜尋航班、機場、航司、機型或註冊號",
                     text: Binding(
                         get: { vm.searchQuery },
                         set: {
@@ -54,20 +51,20 @@ struct TopSearchBarView: View {
                         }
                         Text("\(vm.filteredAircraft.count)")
                             .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                            .foregroundColor(FR24Theme.yellow)
+                            .foregroundColor(FR24Theme.brandBlue)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(FR24Theme.charcoal)
+                    .padding(.vertical, 4)
+                    .background(FR24Theme.skyBg)
                     .clipShape(Capsule())
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 42)
-            .background(Color.white.opacity(0.97))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.14), radius: 8, y: 3)
+            .padding(.horizontal, 10)
+            .frame(height: 44)
+            .background(Color.white.opacity(0.98))
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(FR24Theme.divider, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.10), radius: 10, y: 3)
 
             // Dropdown Results / Airport Hub Quick Jumps
             if showDropdown {
@@ -75,16 +72,16 @@ struct TopSearchBarView: View {
                     if vm.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("快速跳轉機場雷達")
-                                    .font(.system(size: 10.5, weight: .bold))
+                                Text("快速前往熱門機場")
+                                    .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(FR24Theme.textSecondary)
                                 Spacer()
                                 Button("收起") {
                                     isFocused = false
                                     showDropdown = false
                                 }
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(FR24Theme.blue)
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(FR24Theme.brandBlue)
                             }
 
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
@@ -97,13 +94,13 @@ struct TopSearchBarView: View {
                                         HStack(spacing: 5) {
                                             Image(systemName: "mappin.circle.fill")
                                                 .font(.system(size: 13))
-                                                .foregroundColor(FR24Theme.blue)
+                                                .foregroundColor(FR24Theme.brandBlue)
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(hub.iata)
                                                     .font(.system(size: 11.5, weight: .black, design: .monospaced))
                                                     .foregroundColor(FR24Theme.textPrimary)
                                                 Text(hub.city)
-                                                    .font(.system(size: 9.5))
+                                                    .font(.system(size: 9.5, weight: .medium))
                                                     .foregroundColor(FR24Theme.textSecondary)
                                                     .lineLimit(1)
                                             }
@@ -118,12 +115,12 @@ struct TopSearchBarView: View {
                                 }
                             }
                         }
-                        .padding(10)
+                        .padding(11)
                     } else {
                         let results = vm.combinedSearchResults
                         HStack {
                             Text("搜尋結果 (\(results.count))")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundColor(FR24Theme.textSecondary)
                             Spacer()
                             if vm.isSearchingGlobal {
@@ -131,19 +128,19 @@ struct TopSearchBarView: View {
                                     ProgressView().scaleEffect(0.7)
                                     Text("全球搜尋中...")
                                         .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundColor(FR24Theme.amberText)
+                                        .foregroundColor(FR24Theme.brandBlue)
                                 }
                             }
                             Button("關閉") {
                                 isFocused = false
                                 showDropdown = false
                             }
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(FR24Theme.blue)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(FR24Theme.brandBlue)
                             .padding(.leading, 6)
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 8)
                         .background(FR24Theme.background)
 
                         Divider()
@@ -164,12 +161,12 @@ struct TopSearchBarView: View {
                                             isFocused = false
                                             showDropdown = false
                                         } label: {
-                                            HStack(spacing: 8) {
+                                            HStack(spacing: 9) {
                                                 Image(systemName: ac.isEmergency ? "exclamationmark.triangle.fill" : "airplane")
                                                     .font(.system(size: 13, weight: .bold))
-                                                    .foregroundColor(ac.isEmergency ? FR24Theme.red : (ac.isMilitary ? FR24Theme.sky : FR24Theme.yellow))
+                                                    .foregroundColor(ac.isEmergency ? FR24Theme.red : (ac.isMilitary ? FR24Theme.sky : FR24Theme.brandBlue))
                                                     .frame(width: 30, height: 30)
-                                                    .background(ac.isEmergency ? FR24Theme.redBg : (ac.isMilitary ? FR24Theme.skyBg : FR24Theme.charcoal))
+                                                    .background(ac.isEmergency ? FR24Theme.redBg : FR24Theme.skyBg)
                                                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
                                                 VStack(alignment: .leading, spacing: 2) {
@@ -180,16 +177,11 @@ struct TopSearchBarView: View {
                                                         if let t = ac.aircraftType {
                                                             Text(t)
                                                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                                                .padding(.horizontal, 4)
+                                                                .padding(.horizontal, 5)
                                                                 .padding(.vertical, 1)
                                                                 .background(FR24Theme.background)
                                                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                                                 .foregroundColor(FR24Theme.textPrimary)
-                                                        }
-                                                        if let o = ac.fr24Origin, let d = ac.fr24Dest {
-                                                            Text("\(o)→\(d)")
-                                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                                                .foregroundColor(FR24Theme.blue)
                                                         }
                                                         if entry.isGlobal {
                                                             Text("全球")
@@ -201,8 +193,17 @@ struct TopSearchBarView: View {
                                                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                                         }
                                                     }
-                                                    Text("\(ac.registration.map { "Reg \($0)" } ?? "Hex \(ac.hex.uppercased())")\(ac.desc.map { " · \($0)" } ?? "")")
-                                                        .font(.system(size: 10.5))
+
+                                                    if let o = ac.fr24Origin, let d = ac.fr24Dest, !o.isEmpty, !d.isEmpty {
+                                                        Text("\(AirportLookup.cityAndCode(iata: o)) → \(AirportLookup.cityAndCode(iata: d))")
+                                                            .font(.system(size: 10.5, weight: .semibold))
+                                                            .foregroundColor(FR24Theme.brandBlue)
+                                                            .lineLimit(1)
+                                                            .minimumScaleFactor(0.8)
+                                                    }
+
+                                                    Text("\(ac.ownOp ?? ac.desc ?? "Live ADS-B") · \(ac.registration ?? ac.hex.uppercased())")
+                                                        .font(.system(size: 10))
                                                         .foregroundColor(FR24Theme.textSecondary)
                                                         .lineLimit(1)
                                                 }
@@ -217,20 +218,20 @@ struct TopSearchBarView: View {
                                                 }
                                             }
                                             .padding(.horizontal, 12)
-                                            .padding(.vertical, 8)
+                                            .padding(.vertical, 9)
                                         }
-                                        Divider()
+                                        Divider().padding(.leading, 50)
                                     }
                                 }
                             }
-                            .frame(maxHeight: 260)
+                            .frame(maxHeight: 270)
                         }
                     }
                 }
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(FR24Theme.divider, lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.14), radius: 14, y: 4)
             }
         }
     }

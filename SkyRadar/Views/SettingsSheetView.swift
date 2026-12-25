@@ -7,134 +7,235 @@ struct SettingsSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Deep Charcoal Header
+            // Pure White Brand Header
             HStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 17))
-                        .foregroundColor(FR24Theme.yellow)
+                HStack(spacing: 10) {
+                    SkyRadarBrandLogo(size: 32)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("單位與顯示設定 (Settings)")
-                            .font(.system(size: 14, weight: .heavy))
-                            .foregroundColor(FR24Theme.yellow)
-                        Text("即時套用至全 App、圖表、機場看板與 Live Activity")
+                        Text("SkyRadar 設定")
+                            .font(.system(size: 15.5, weight: .heavy))
+                            .foregroundColor(FR24Theme.textPrimary)
+                        Text("單位、地圖圖示與 Live Activity 即時生效")
                             .font(.system(size: 10.5))
-                            .foregroundColor(Color.white.opacity(0.8))
+                            .foregroundColor(FR24Theme.textSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
                 }
                 Spacer()
-                Button("預設") {
+                Button("重設單位") {
                     settings.resetUnitsToDefault()
                     onUnitsChanged()
                 }
-                .font(.system(size: 11.5, weight: .bold))
-                .foregroundColor(.white)
-                .padding(.horizontal, 10)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(FR24Theme.brandBlue)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(Color.white.opacity(0.14))
+                .background(FR24Theme.skyBg)
                 .clipShape(Capsule())
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(FR24Theme.textSecondary)
                         .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.14))
+                        .background(FR24Theme.surfaceSubtle)
                         .clipShape(Circle())
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(FR24Theme.charcoal)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(Color.white)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(FR24Theme.divider).frame(height: 1)
+            }
 
             ScrollView {
-                VStack(spacing: 9) {
-                    segmentedRow(
-                        icon: "arrow.up.and.down",
-                        color: FR24Theme.amberText,
-                        title: "高度單位",
-                        options: AltitudeUnit.allCases,
-                        selection: settings.altitude,
-                        label: { $0.label },
-                        onSelect: { settings.altitude = $0; onUnitsChanged() }
-                    )
-
-                    segmentedRow(
-                        icon: "speedometer",
-                        color: FR24Theme.sky,
-                        title: "速度單位",
-                        options: SpeedUnit.allCases,
-                        selection: settings.speed,
-                        label: { $0.label },
-                        onSelect: { settings.speed = $0; onUnitsChanged() }
-                    )
-
-                    segmentedRow(
-                        icon: "chart.line.uptrend.xyaxis",
-                        color: FR24Theme.green,
-                        title: "垂直速度",
-                        options: VerticalSpeedUnit.allCases,
-                        selection: settings.verticalSpeed,
-                        label: { $0.label },
-                        onSelect: { settings.verticalSpeed = $0; onUnitsChanged() }
-                    )
-
-                    segmentedRow(
-                        icon: "ruler",
-                        color: FR24Theme.blue,
-                        title: "距離單位",
-                        options: DistanceUnit.allCases,
-                        selection: settings.distance,
-                        label: { $0.label },
-                        onSelect: { settings.distance = $0; onUnitsChanged() }
-                    )
-
-                    segmentedRow(
-                        icon: "thermometer.medium",
-                        color: Color(hex: 0xD97706),
-                        title: "溫度單位",
-                        options: TemperatureUnit.allCases,
-                        selection: settings.temperature,
-                        label: { $0.label },
-                        onSelect: { settings.temperature = $0; onUnitsChanged() }
-                    )
-
-                    segmentedRow(
-                        icon: "clock.fill",
-                        color: .purple,
-                        title: "時間格式",
-                        options: TimeFormatOption.allCases,
-                        selection: settings.timeFormat,
-                        label: { $0.label },
-                        onSelect: { settings.timeFormat = $0; onUnitsChanged() }
-                    )
-
+                VStack(spacing: 11) {
+                    // 1. Map Marker Style
                     VStack(alignment: .leading, spacing: 9) {
-                        Label("雷達地圖樣式", systemImage: "square.3.layers.3d.top.filled")
+                        Label("地圖圖示切換 (Map Marker Style)", systemImage: "airplane.circle.fill")
+                            .font(.system(size: 12.5, weight: .heavy))
+                            .foregroundColor(FR24Theme.textPrimary)
+
+                        VStack(spacing: 6) {
+                            ForEach(MapMarkerStyleOption.allCases) { style in
+                                let active = settings.markerStyle == style
+                                Button {
+                                    settings.markerStyle = style
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: style.iconName)
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundColor(active ? .white : FR24Theme.brandBlue)
+                                            .frame(width: 28, height: 28)
+                                            .background(active ? FR24Theme.brandBlue : FR24Theme.skyBg)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        Text(style.displayName)
+                                            .font(.system(size: 12.5, weight: .bold))
+                                            .foregroundColor(FR24Theme.textPrimary)
+                                        Spacer()
+                                        if active {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundColor(FR24Theme.brandBlue)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(active ? FR24Theme.skyBg.opacity(0.55) : FR24Theme.background)
+                                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11)
+                                            .stroke(active ? FR24Theme.brandBlue.opacity(0.45) : FR24Theme.divider, lineWidth: 1)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .padding(13)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
+
+                    // 2. Live Activity Background Refresh & Optional Keep-Alive (Default OFF)
+                    VStack(alignment: .leading, spacing: 9) {
+                        Label("Live Activity 即時更新設定", systemImage: "bolt.horizontal.circle.fill")
+                            .font(.system(size: 12.5, weight: .heavy))
+                            .foregroundColor(FR24Theme.textPrimary)
+
+                        Toggle(isOn: Binding(
+                            get: { settings.backgroundKeepAliveEnabled },
+                            set: { newVal in
+                                settings.backgroundKeepAliveEnabled = newVal
+                                onUnitsChanged()
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text("背景持續更新（高耗電）")
+                                        .font(.system(size: 13, weight: .heavy))
+                                        .foregroundColor(FR24Theme.textPrimary)
+                                    Text(settings.backgroundKeepAliveEnabled ? "已開啟" : "省電預設關閉")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundColor(settings.backgroundKeepAliveEnabled ? FR24Theme.amberText : FR24Theme.green)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(settings.backgroundKeepAliveEnabled ? FR24Theme.amberBg : FR24Theme.greenBg)
+                                        .clipShape(Capsule())
+                                }
+                                Text("開啟後在釘選航班時，將使用低精度背景定位保持連線，持續於背景抓取即時高度與速度推播至鎖定畫面與動態島。")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(FR24Theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .tint(FR24Theme.brandBlue)
+
+                        Divider()
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(FR24Theme.brandSky)
+                            Text("關閉時仍會透過原生進度條、剩餘倒數與 iOS 背景排程自動更新，切回 App 前景時立即同步。")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(FR24Theme.textSecondary)
+                        }
+                    }
+                    .padding(13)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
+
+                    // 3. Units Section
+                    VStack(spacing: 8) {
+                        segmentedRow(
+                            icon: "arrow.up.and.down",
+                            color: FR24Theme.brandBlue,
+                            title: "高度單位",
+                            options: AltitudeUnit.allCases,
+                            selection: settings.altitude,
+                            label: { $0.label },
+                            onSelect: { settings.altitude = $0; onUnitsChanged() }
+                        )
+
+                        segmentedRow(
+                            icon: "speedometer",
+                            color: FR24Theme.brandSky,
+                            title: "速度單位",
+                            options: SpeedUnit.allCases,
+                            selection: settings.speed,
+                            label: { $0.label },
+                            onSelect: { settings.speed = $0; onUnitsChanged() }
+                        )
+
+                        segmentedRow(
+                            icon: "chart.line.uptrend.xyaxis",
+                            color: FR24Theme.green,
+                            title: "垂直速度",
+                            options: VerticalSpeedUnit.allCases,
+                            selection: settings.verticalSpeed,
+                            label: { $0.label },
+                            onSelect: { settings.verticalSpeed = $0; onUnitsChanged() }
+                        )
+
+                        segmentedRow(
+                            icon: "ruler",
+                            color: FR24Theme.brandBlue,
+                            title: "距離單位",
+                            options: DistanceUnit.allCases,
+                            selection: settings.distance,
+                            label: { $0.label },
+                            onSelect: { settings.distance = $0; onUnitsChanged() }
+                        )
+
+                        segmentedRow(
+                            icon: "thermometer.medium",
+                            color: Color(hex: 0xD97706),
+                            title: "溫度單位",
+                            options: TemperatureUnit.allCases,
+                            selection: settings.temperature,
+                            label: { $0.label },
+                            onSelect: { settings.temperature = $0; onUnitsChanged() }
+                        )
+
+                        segmentedRow(
+                            icon: "clock.fill",
+                            color: .purple,
+                            title: "時間格式",
+                            options: TimeFormatOption.allCases,
+                            selection: settings.timeFormat,
+                            label: { $0.label },
+                            onSelect: { settings.timeFormat = $0; onUnitsChanged() }
+                        )
+                    }
+
+                    // 4. Map Styles
+                    VStack(alignment: .leading, spacing: 9) {
+                        Label("雷達地圖樣式", systemImage: "map.fill")
                             .font(.system(size: 12.5, weight: .heavy))
                             .foregroundColor(FR24Theme.textPrimary)
 
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                             ForEach(MapStyleOption.allCases) { style in
+                                let active = settings.mapStyle == style
                                 Button {
                                     settings.mapStyle = style
                                 } label: {
                                     Text(style.displayName)
                                         .font(.system(size: 11.5, weight: .bold))
-                                        .foregroundColor(settings.mapStyle == style ? FR24Theme.yellow : FR24Theme.textPrimary)
+                                        .foregroundColor(active ? .white : FR24Theme.textPrimary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 9)
-                                        .background(settings.mapStyle == style ? FR24Theme.charcoal : FR24Theme.background)
+                                        .background(active ? FR24Theme.brandBlue : FR24Theme.background)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(FR24Theme.divider, lineWidth: 1))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? FR24Theme.brandBlue : FR24Theme.divider, lineWidth: 1))
                                 }
                             }
                         }
                     }
-                    .padding(12)
+                    .padding(13)
                     .background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.divider, lineWidth: 1))
@@ -175,10 +276,10 @@ struct SettingsSheetView: View {
                     } label: {
                         Text(label(opt))
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(active ? FR24Theme.yellow : FR24Theme.textSecondary)
+                            .foregroundColor(active ? .white : FR24Theme.textSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .background(active ? FR24Theme.charcoal : Color.clear)
+                            .background(active ? FR24Theme.brandBlue : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)

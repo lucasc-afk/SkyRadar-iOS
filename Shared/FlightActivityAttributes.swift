@@ -13,11 +13,14 @@ public struct FlightActivityAttributes: ActivityAttributes {
         public var statusTone: String // "green", "amber", "red", "blue"
 
         public var originIata: String
+        public var originCity: String
         public var destinationIata: String
+        public var destinationCity: String
         public var originTerminalGate: String
         public var destinationGateBelt: String
 
-        public var progress: Double // 0.0 ... 1.0
+        public var progress: Double // 0.0 ... 1.0 fallback
+        public var departureDate: Date?
         public var etaText: String
         public var etaDate: Date?
         public var remainingDistanceText: String
@@ -38,10 +41,13 @@ public struct FlightActivityAttributes: ActivityAttributes {
             statusText: String,
             statusTone: String,
             originIata: String,
+            originCity: String,
             destinationIata: String,
+            destinationCity: String,
             originTerminalGate: String,
             destinationGateBelt: String,
             progress: Double,
+            departureDate: Date?,
             etaText: String,
             etaDate: Date?,
             remainingDistanceText: String,
@@ -59,10 +65,13 @@ public struct FlightActivityAttributes: ActivityAttributes {
             self.statusText = statusText
             self.statusTone = statusTone
             self.originIata = originIata
+            self.originCity = originCity
             self.destinationIata = destinationIata
+            self.destinationCity = destinationCity
             self.originTerminalGate = originTerminalGate
             self.destinationGateBelt = destinationGateBelt
             self.progress = progress
+            self.departureDate = departureDate
             self.etaText = etaText
             self.etaDate = etaDate
             self.remainingDistanceText = remainingDistanceText
