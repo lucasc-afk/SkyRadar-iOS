@@ -38,11 +38,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Verify Widget Extension & Package Unsigned IPA
+      - name: Sanitize Bundles, Verify Permissions & Package Unsigned IPAs
         run: |
+          set -e
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/SkyRadar.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "ERROR: SkyRadar.app not found at $APP_PATH"
@@ -56,20 +58,52 @@ jobs:
             exit 1
           fi
 
-          echo "Verified embedded Widget Extension: $WIDGET_PATH"
-          ls -la "$APP_PATH/PlugIns"
-
-          rm -rf build/Payload SkyRadar-unsigned.ipa
+          # Prepare clean Payload for Full IPA (with Live Activity Widget Extension)
+          rm -rf build/Payload build/PayloadNoWidget SkyRadar-unsigned.ipa SkyRadar-NoWidget-unsigned.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/SkyRadar.app
-          cd build
-          zip -qry ../SkyRadar-unsigned.ipa Payload
-          cd ..
-          ls -lh SkyRadar-unsigned.ipa
 
-      - name: Upload Unsigned IPA Artifact
+          # Strip any residual signatures, provisioning profiles, or Finder clutter
+          find build/Payload -name "_CodeSignature" -type d -exec rm -rf {} +
+          find build/Payload -name "embedded.mobileprovision" -type f -delete
+          find build/Payload -name ".DS_Store" -type f -delete
+          find build/Payload -name "*.dSYM" -type d -exec rm -rf {} +
+
+          # Ensure executable permissions on both main binary and widget extension binary
+          chmod 755 build/Payload/SkyRadar.app/SkyRadar
+          chmod 755 build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/SkyRadarWidgets
+
+          echo "=== Verified Binary Permissions ==="
+          ls -la build/Payload/SkyRadar.app/SkyRadar
+          ls -la build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/SkyRadarWidgets
+
+          echo "=== Verified Main App Info.plist ==="
+          plutil -p build/Payload/SkyRadar.app/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDevelopmentRegion|NSSupportsLiveActivities|CFBundleExecutable"
+
+          echo "=== Verified Widget Extension Info.plist ==="
+          plutil -p build/Payload/SkyRadar.app/PlugIns/SkyRadarWidgets.appex/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDevelopmentRegion|NSExtensionPointIdentifier|CFBundleExecutable"
+
+          # Package Full IPA (with Widget Extension)
+          (cd build && zip -qry ../SkyRadar-unsigned.ipa Payload)
+
+          # Also package a clean single-bundle fallback IPA (without PlugIns) for free-account Sideloadly troubleshooting
+          mkdir -p build/PayloadNoWidget
+          cp -R build/Payload/SkyRadar.app build/PayloadNoWidget/SkyRadar.app
+          rm -rf build/PayloadNoWidget/SkyRadar.app/PlugIns
+          (cd build/PayloadNoWidget && mkdir -p Payload && mv SkyRadar.app Payload/ && zip -qry ../../SkyRadar-NoWidget-unsigned.ipa Payload)
+
+          ls -lh SkyRadar-unsigned.ipa SkyRadar-NoWidget-unsigned.ipa
+
+      - name: Upload Full Unsigned IPA Artifact (With Live Activity)
         uses: actions/upload-artifact@v4
         with:
           name: SkyRadar-unsigned-ipa
           path: SkyRadar-unsigned.ipa
+          retention-days: 30
+
+      - name: Upload Single-Bundle Fallback IPA Artifact (No Widget Extension)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyRadar-NoWidget-unsigned-ipa
+          path: SkyRadar-NoWidget-unsigned.ipa
           retention-days: 30
