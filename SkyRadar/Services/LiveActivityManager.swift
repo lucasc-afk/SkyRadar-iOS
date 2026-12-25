@@ -129,9 +129,11 @@ final class LiveActivityManager: ObservableObject {
         }
     }
 
-    func syncIfPinned(aircraft: Aircraft, details: FlightDetails?, units: UnitSettingsSnapshot) {
+    /// Updates active Live Activity. Returns `(ident, destinationLabel)` if this update just transitioned the flight to Landed.
+    @discardableResult
+    func syncIfPinned(aircraft: Aircraft, details: FlightDetails?, units: UnitSettingsSnapshot) -> (ident: String, destination: String)? {
         let hexLower = aircraft.hex.lowercased()
-        guard isPinned(hexLower) else { return }
+        guard isPinned(hexLower) else { return nil }
 
         let savedCtx = Self.loadSavedContext()
         let matchingSaved = (savedCtx?.hex.lowercased() == hexLower) ? savedCtx : nil
@@ -151,7 +153,7 @@ final class LiveActivityManager: ObservableObject {
             currentActivity = nil
             pinnedHex = nil
             Self.clearSavedContext()
-            return
+            return nil
         }
 
         currentActivity = activeList.first
@@ -173,14 +175,22 @@ final class LiveActivityManager: ObservableObject {
                 }
             }
         }
+
+        if shouldScheduleEnd {
+            let ident = state.callsignIata ?? state.callsignIcao
+            let dest = "\(state.destinationCity) (\(state.destinationIata))"
+            return (ident, dest)
+        }
+        return nil
     }
 
     /// Called when ADS-B signal disappears (transponder turned off at gate after landing)
     /// or ETA buffer has elapsed — locks Landed state and schedules automatic dismissal.
-    func handlePinnedAircraftMissing(units: UnitSettingsSnapshot) {
+    @discardableResult
+    func handlePinnedAircraftMissing(units: UnitSettingsSnapshot) -> (ident: String, destination: String)? {
         guard let hexLower = pinnedHex?.lowercased(),
               let saved = Self.loadSavedContext(),
-              saved.hex.lowercased() == hexLower else { return }
+              saved.hex.lowercased() == hexLower else { return nil }
 
         let now = Date()
         let pastEtaBuffer: Bool = {
@@ -191,7 +201,7 @@ final class LiveActivityManager: ObservableObject {
         }()
         let wasLowOnApproach = saved.wasAirborne && saved.lastKnownAltFt < 4000
 
-        guard saved.hasLandedLocked || pastEtaBuffer || wasLowOnApproach else { return }
+        guard saved.hasLandedLocked || pastEtaBuffer || wasLowOnApproach else { return nil }
 
         let activeList = Activity<FlightActivityAttributes>.activities.filter {
             $0.activityState == .active && $0.attributes.hex.lowercased() == hexLower
@@ -200,7 +210,7 @@ final class LiveActivityManager: ObservableObject {
             pinnedHex = nil
             currentActivity = nil
             Self.clearSavedContext()
-            return
+            return nil
         }
 
         let landedState = Self.buildLandedState(from: saved, units: units)
@@ -214,6 +224,10 @@ final class LiveActivityManager: ObservableObject {
                 await act.end(content, dismissalPolicy: .after(Date().addingTimeInterval(postLandingAutoDismissSeconds)))
             }
         }
+
+        let ident = landedState.callsignIata ?? landedState.callsignIcao
+        let dest = "\(landedState.destinationCity) (\(landedState.destinationIata))"
+        return (ident, dest)
     }
 
     func stopActivity() {

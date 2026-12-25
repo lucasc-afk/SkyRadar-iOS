@@ -302,6 +302,8 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             SettingsSheetView(
                 settings: settings,
+                isKeepAliveActive: vm.isBackgroundKeepAliveActive,
+                locationAuthStatus: vm.locationAuthStatus,
                 onUnitsChanged: { vm.syncLiveActivityAfterSettingsChange() },
                 onClose: { showSettings = false }
             )

@@ -142,6 +142,18 @@ private struct LockScreenFlightBannerView: View {
     private let tileBg = Color(red: 241/255, green: 245/255, blue: 249/255)
     private let borderColor = Color(red: 226/255, green: 232/255, blue: 240/255)
 
+    private static let exactTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = .current
+        df.dateFormat = "HH:mm:ss"
+        return df
+    }()
+
+    private var exactUpdatedText: String {
+        Self.exactTimeFormatter.string(from: state.updatedAt)
+    }
+
     private var isLanded: Bool {
         state.statusText.lowercased().contains("land")
     }
@@ -312,7 +324,7 @@ private struct LockScreenFlightBannerView: View {
                 Spacer(minLength: 2)
 
                 if isLanded {
-                    Text("Arrived")
+                    Text("已降落 \(exactUpdatedText)")
                         .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
                         .foregroundColor(green)
                         .padding(.horizontal, 5)
@@ -320,15 +332,20 @@ private struct LockScreenFlightBannerView: View {
                         .background(green.opacity(0.14))
                         .clipShape(Capsule())
                 } else if isStale {
-                    Text("待更新")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundColor(Color(red: 180/255, green: 83/255, blue: 9/255))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color(red: 254/255, green: 243/255, blue: 199/255))
-                        .clipShape(Capsule())
+                    HStack(spacing: 3) {
+                        Text(exactUpdatedText)
+                            .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                            .foregroundColor(textSecondary)
+                        Text("待更新")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(Color(red: 180/255, green: 83/255, blue: 9/255))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color(red: 254/255, green: 243/255, blue: 199/255))
+                            .clipShape(Capsule())
+                    }
                 } else {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 2.5) {
                         Text(state.remainingDistanceText)
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundColor(textSecondary)
@@ -336,14 +353,11 @@ private struct LockScreenFlightBannerView: View {
                         Text("·")
                             .font(.system(size: 9))
                             .foregroundColor(textSecondary)
-                        Text("Updated")
-                            .font(.system(size: 8, weight: .medium))
-                            .foregroundColor(textSecondary)
-                        Text(state.updatedAt, style: .relative)
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(textSecondary)
+                        Text(exactUpdatedText)
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(brandBlue)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.72)
+                            .minimumScaleFactor(0.75)
                     }
                 }
             }

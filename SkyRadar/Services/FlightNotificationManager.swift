@@ -97,6 +97,25 @@ final class FlightNotificationManager: ObservableObject {
         scheduleNotifications(aircraft: aircraft, details: details, units: units)
     }
 
+    func requestPermissionIfNeeded() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    /// Fires an immediate local notification when a Live Activity flight touches down.
+    func sendLandedNotification(ident: String, destinationLabel: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "🛬 \(ident) 已降落"
+        content.body = "航班已抵達 \(destinationLabel)，已自動停止背景定位保活。"
+        content.sound = .default
+
+        let req = UNNotificationRequest(
+            identifier: "skyradar_landed_\(ident)_\(Int(Date().timeIntervalSince1970))",
+            content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        )
+        UNUserNotificationCenter.current().add(req)
+    }
+
     private func scheduleNotifications(aircraft: Aircraft, details: FlightDetails?, units: UnitSettingsSnapshot) {
         let key = aircraft.hex.lowercased()
         let center = UNUserNotificationCenter.current()

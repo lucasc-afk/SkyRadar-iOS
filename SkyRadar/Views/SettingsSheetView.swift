@@ -1,9 +1,21 @@
 import SwiftUI
+import CoreLocation
 
 struct SettingsSheetView: View {
     @ObservedObject var settings: AppSettingsStore
+    let isKeepAliveActive: Bool
+    let locationAuthStatus: CLAuthorizationStatus
     let onUnitsChanged: () -> Void
     let onClose: () -> Void
+
+    private var locationStatusText: String {
+        switch locationAuthStatus {
+        case .authorizedAlways: return "定位權限：永遠（已就緒）"
+        case .authorizedWhenInUse: return "定位權限：使用期間（請改為「永遠」）"
+        case .denied, .restricted: return "定位權限：已拒絕（請至系統設定開啟）"
+        default: return "定位權限：尚未授權"
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,13 +145,18 @@ struct SettingsSheetView: View {
 
                         Divider()
 
-                        HStack(spacing: 6) {
-                            Image(systemName: "info.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundColor(FR24Theme.brandSky)
-                            Text("免費側載無 APNs 推播，若關閉此開關，鎖定畫面只會持續推進進度條與倒數，高度／速度需切回前景才會刷新。")
-                                .font(.system(size: 10.5))
-                                .foregroundColor(FR24Theme.textSecondary)
+                        HStack(spacing: 8) {
+                            Image(systemName: isKeepAliveActive ? "location.fill" : "location.slash")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(isKeepAliveActive ? FR24Theme.brandBlue : FR24Theme.textSecondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(isKeepAliveActive ? "背景定位保活運作中（狀態列應顯示藍色定位圖示）" : "背景定位未啟動（需開啟此開關並釘選航班）")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundColor(isKeepAliveActive ? FR24Theme.brandBlue : FR24Theme.textPrimary)
+                                Text(locationStatusText)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(locationAuthStatus == .authorizedAlways ? FR24Theme.green : FR24Theme.amberText)
+                            }
                         }
                     }
                     .padding(13)
