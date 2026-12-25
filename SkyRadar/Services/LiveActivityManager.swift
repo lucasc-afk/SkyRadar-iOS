@@ -396,10 +396,15 @@ final class LiveActivityManager: ObservableObject {
         )
 
         let now = Date()
-        let rawEta = details?.times?.arrEstimated
-            ?? details?.times?.arrScheduled
-            ?? progress?.etaDate
-            ?? fallbackContext?.etaDate
+        // Single Source of Truth: dynamically compute ETA from live remainingDistance / groundSpeed while airborne;
+        // only fall back to static API ETA when on ground or live ground speed / coordinates are unavailable.
+        let rawEta = GeoUtils.liveEstimatedArrivalDate(
+            isOnGround: aircraft.isOnGround,
+            progress: progress,
+            apiEstimated: details?.times?.arrEstimated,
+            apiScheduled: details?.times?.arrScheduled,
+            fallbackEta: fallbackContext?.etaDate
+        )
 
         let rawStatus = details?.flightStatus ?? fallbackContext?.flightStatus
         let statusSaysLanded = (rawStatus?.lowercased().contains("land") == true)
@@ -415,7 +420,8 @@ final class LiveActivityManager: ObservableObject {
         )
         let hasLanded = statusSaysLanded || nearDestGround
 
-        let pct = hasLanded ? 1.0 : min(0.98, max(0.02, progress?.percent ?? 0.5))
+        // True distance-based progress (traveledDistance / totalDistance)
+        let pct = hasLanded ? 1.0 : min(0.995, max(0.01, progress?.percent ?? 0.5))
         let effectiveEtaDate: Date? = hasLanded ? nil : rawEta
 
         let departureDate: Date? = {

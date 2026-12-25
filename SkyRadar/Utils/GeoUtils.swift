@@ -133,9 +133,9 @@ enum GeoUtils {
         var etaMins: Int? = nil
         var etaDate: Date? = nil
         if let gs = groundSpeedKt, gs > 40 {
-            let mins = Int(((remainingNm / gs) * 60.0).rounded())
-            etaMins = mins
-            etaDate = Date().addingTimeInterval(Double(mins) * 60.0)
+            let remainingSec = max(15.0, (remainingNm / gs) * 3600.0)
+            etaMins = max(1, Int((remainingSec / 60.0).rounded()))
+            etaDate = Date().addingTimeInterval(remainingSec)
         }
 
         return RouteProgress(
@@ -146,6 +146,22 @@ enum GeoUtils {
             etaMinutes: etaMins,
             etaDate: etaDate
         )
+    }
+
+    /// Single Source of Truth for live ETA across Main App & Live Activity:
+    /// Always prefers real-time dynamic ETA (remainingDistance / groundSpeed) while airborne,
+    /// falling back to API estimated/scheduled arrival only when on ground or live speed is unavailable.
+    static func liveEstimatedArrivalDate(
+        isOnGround: Bool,
+        progress: RouteProgress?,
+        apiEstimated: Date?,
+        apiScheduled: Date?,
+        fallbackEta: Date? = nil
+    ) -> Date? {
+        if !isOnGround, let dynamicEta = progress?.etaDate {
+            return dynamicEta
+        }
+        return apiEstimated ?? apiScheduled ?? progress?.etaDate ?? fallbackEta
     }
 
     static func altitudeUIColor(altFt: Double) -> UIColor {

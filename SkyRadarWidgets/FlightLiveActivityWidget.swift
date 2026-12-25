@@ -122,24 +122,10 @@ struct FlightLiveActivityWidget: Widget {
 
     @ViewBuilder
     private func liveProgressBar(state: FlightActivityAttributes.ContentState, tint: Color) -> some View {
-        if stateIsLanded(state) {
-            ProgressView(value: 1.0)
-                .progressViewStyle(.linear)
-                .tint(tint)
-        } else if let dep = state.departureDate, let eta = state.etaDate, eta > dep, eta > Date() {
-            ProgressView(
-                timerInterval: dep...eta,
-                countsDown: false,
-                label: { EmptyView() },
-                currentValueLabel: { EmptyView() }
-            )
+        // Real distance-based progress (traveledDistance / totalDistance)
+        ProgressView(value: stateIsLanded(state) ? 1.0 : min(1.0, max(0.0, state.progress)))
             .progressViewStyle(.linear)
             .tint(tint)
-        } else {
-            ProgressView(value: min(1.0, max(0.0, state.progress)))
-                .progressViewStyle(.linear)
-                .tint(tint)
-        }
     }
 }
 
@@ -256,28 +242,12 @@ private struct LockScreenFlightBannerView: View {
                             .lineLimit(1)
                     }
 
-                    Group {
-                        if isLanded {
-                            ProgressView(value: 1.0)
-                                .progressViewStyle(.linear)
-                                .tint(green)
-                        } else if let dep = state.departureDate, let eta = state.etaDate, eta > dep, eta > Date() {
-                            ProgressView(
-                                timerInterval: dep...eta,
-                                countsDown: false,
-                                label: { EmptyView() },
-                                currentValueLabel: { EmptyView() }
-                            )
-                            .progressViewStyle(.linear)
-                            .tint(brandBlue)
-                        } else {
-                            ProgressView(value: min(1.0, max(0.0, state.progress)))
-                                .progressViewStyle(.linear)
-                                .tint(brandBlue)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 5)
+                    // Real distance-based progress bar (traveledDistance / totalDistance)
+                    ProgressView(value: isLanded ? 1.0 : min(1.0, max(0.0, state.progress)))
+                        .progressViewStyle(.linear)
+                        .tint(isLanded ? green : brandBlue)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 5)
 
                     VStack(alignment: .trailing, spacing: 0.5) {
                         Text(state.destinationCity)

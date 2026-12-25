@@ -443,11 +443,19 @@ struct FlightBottomSheetView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
 
-                        if let eta = progress?.etaMinutes, !aircraft.isOnGround {
-                            Text("剩餘 \(UnitFormatter.formatEtaMinutes(eta))")
+                        if let etaMins = progress?.etaMinutes, !aircraft.isOnGround {
+                            let liveEta = GeoUtils.liveEstimatedArrivalDate(
+                                isOnGround: aircraft.isOnGround,
+                                progress: progress,
+                                apiEstimated: details?.times?.arrEstimated,
+                                apiScheduled: details?.times?.arrScheduled
+                            )
+                            let etaTimePart = liveEta.map { " · \(UnitFormatter.formatTime($0, units: units, timezoneId: dest?.timezone))" } ?? ""
+                            Text("剩餘 \(UnitFormatter.formatEtaMinutes(etaMins))\(etaTimePart)")
                                 .font(.system(size: 10, weight: .heavy, design: .monospaced))
                                 .foregroundColor(FR24Theme.brandBlue)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                     }
                     .padding(.top, 4)
