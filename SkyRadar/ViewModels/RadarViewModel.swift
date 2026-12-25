@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import CoreLocation
 import SwiftUI
 
@@ -38,6 +39,7 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
 
     let settings: AppSettingsStore
     let liveActivity: LiveActivityManager
+    let notifications: FlightNotificationManager
 
     private var viewportLat: Double = -33.9461
     private var viewportLon: Double = 151.1772
@@ -52,13 +54,22 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     private var isBackgroundKeepAliveActive: Bool = false
     private var lastBgLocationSyncAt: Date = .distantPast
     private let favoritesKey = "skyradar_favorites_v2"
+    private var cancellables = Set<AnyCancellable>()
 
-    init(settings: AppSettingsStore, liveActivity: LiveActivityManager) {
+    init(settings: AppSettingsStore, liveActivity: LiveActivityManager, notifications: FlightNotificationManager) {
         self.settings = settings
         self.liveActivity = liveActivity
+        self.notifications = notifications
         super.init()
         self.favorites = loadFavorites()
         locationManager.delegate = self
+
+        liveActivity.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        notifications.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
     }
 
     // MARK: - Computed Properties
@@ -242,8 +253,16 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
             }
 
             await syncPinnedLiveActivity()
+            observeAlertedFlights(res.aircraft)
         } catch {
             apiError = error.localizedDescription
+        }
+    }
+
+    private func observeAlertedFlights(_ list: [Aircraft]) {
+        guard !notifications.alertedHexes.isEmpty else { return }
+        for ac in list where notifications.hasAlert(for: ac.hex) {
+            notifications.observeLiveUpdate(aircraft: ac, details: detailsCache[ac.hex], units: settings.snapshot)
         }
     }
 
@@ -337,6 +356,9 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
                 detailsLoading = false
                 if liveActivity.isPinned(ac.hex) {
                     liveActivity.syncIfPinned(aircraft: ac, details: details, units: settings.snapshot)
+                }
+                if notifications.hasAlert(for: ac.hex) {
+                    notifications.observeLiveUpdate(aircraft: ac, details: details, units: settings.snapshot)
                 }
             }
         }
@@ -542,6 +564,31 @@ final class RadarViewModel: NSObject, ObservableObject, CLLocationManagerDelegat
     func toggleLiveActivityForSelected() {
         guard let ac = selectedAircraft else { return }
         toggleLiveActivity(for: ac)
+    }
+
+    func toggleAlertsForSelected() {
+        guard let ac = selectedAircraft else { return }
+        notifications.toggleAlert(aircraft: ac, details: selectedDetails, units: settings.snapshot)
+    }
+
+    func toggleAlerts(for ac: Aircraft) {
+        notifications.toggleAlert(aircraft: ac, details: detailsCache[ac.hex], units: settings.snapshot)
+    }
+
+    func toggleAlertsForFavorite(_ fav: FavoriteFlight) {
+        if notifications.hasAlert(for: fav.hex) {
+            notifications.cancelAlerts(for: fav.hex)
+            return
+        }
+        if let live = aircraftList.first(where: { $0.hex == fav.hex }) {
+            toggleAlerts(for: live)
+            return
+        }
+        Task {
+            if let fetched = await AviationAPIService.shared.fetchAircraftByHex(fav.hex) {
+                toggleAlerts(for: fetched)
+            }
+        }
     }
 
     func toggleLiveActivity(for ac: Aircraft) {

@@ -183,6 +183,37 @@ final class AppSettingsStore: ObservableObject {
     @AppStorage("skyradar_aerodatabox_key") var aeroDataBoxApiKey: String = "" {
         didSet { objectWillChange.send() }
     }
+    /// Comma-separated list of pinned airport IATA codes shown on Home Quick-Access bar (default: SYD)
+    @AppStorage("skyradar_pinned_airports") var pinnedAirportsRaw: String = "SYD" {
+        didSet { objectWillChange.send() }
+    }
+
+    var pinnedAirportIatas: [String] {
+        get {
+            pinnedAirportsRaw
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            pinnedAirportsRaw = newValue.joined(separator: ",")
+        }
+    }
+
+    func isAirportPinned(_ iata: String) -> Bool {
+        pinnedAirportIatas.contains(iata.uppercased())
+    }
+
+    func togglePinnedAirport(_ iata: String) {
+        let code = iata.uppercased()
+        var current = pinnedAirportIatas
+        if let idx = current.firstIndex(of: code) {
+            current.remove(at: idx)
+        } else {
+            current.insert(code, at: 0)
+        }
+        pinnedAirportIatas = current
+    }
 
     static func readAeroDataBoxKeyFromDefaults() -> String {
         (UserDefaults.standard.string(forKey: "skyradar_aerodatabox_key") ?? "")

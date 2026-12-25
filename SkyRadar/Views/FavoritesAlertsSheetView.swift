@@ -206,21 +206,40 @@ struct FavoritesAlertsSheetView: View {
                 }
             }
 
-            // 1-Tap Watchlist Actions: Start/Stop Live Activity & Remove
-            HStack(spacing: 8) {
+            // 1-Tap Watchlist Actions: Live Activity, Local Notification Alert & Remove
+            let hasAlert = vm.notifications.hasAlert(for: fav.hex)
+            HStack(spacing: 6) {
                 Button {
                     vm.toggleLiveActivityForFavorite(fav)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: isPinned ? "pin.slash.fill" : "pin.fill")
                             .font(.system(size: 10.5, weight: .bold))
-                        Text(isPinned ? "停止 Live Activity" : "一鍵啟動 Live Activity")
+                        Text(isPinned ? "停止 Live" : "啟動 Live Activity")
                             .font(.system(size: 11, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundColor(isPinned ? .white : FR24Theme.brandBlue)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background(isPinned ? FR24Theme.green : FR24Theme.skyBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+
+                Button {
+                    vm.toggleAlertsForFavorite(fav)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: hasAlert ? "bell.badge.fill" : "bell")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(hasAlert ? "已提醒" : "提醒")
+                            .font(.system(size: 10.5, weight: .bold))
+                    }
+                    .foregroundColor(hasAlert ? .white : Color(hex: 0x0D9488))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(hasAlert ? Color(hex: 0x0D9488) : Color(hex: 0xCCFBF1))
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                 }
 

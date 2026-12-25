@@ -281,18 +281,24 @@ private struct LockScreenFlightBannerView: View {
                     }
                 }
 
-                HStack {
-                    Text(state.originTerminalGate)
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer()
-                    Text(state.destinationGateBelt)
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(brandSky)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                if !state.originTerminalGate.isEmpty || !state.destinationGateBelt.isEmpty {
+                    HStack {
+                        if !state.originTerminalGate.isEmpty {
+                            Text(state.originTerminalGate)
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundColor(textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        Spacer()
+                        if !state.destinationGateBelt.isEmpty {
+                            Text(state.destinationGateBelt)
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundColor(brandSky)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
                 }
             }
 

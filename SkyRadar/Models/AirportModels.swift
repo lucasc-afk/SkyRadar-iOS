@@ -125,6 +125,8 @@ struct AirportBoardFlight: Identifiable, Hashable {
     let otherIata: String
     let otherCity: String
     let eventDate: Date?
+    var scheduledDate: Date? = nil
+    var estimatedOrActualDate: Date? = nil
     let displayTime: String
     let status: String
     let statusColor: String // "green", "amber", "red", "gray"

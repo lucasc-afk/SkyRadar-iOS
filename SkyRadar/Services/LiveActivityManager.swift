@@ -250,17 +250,17 @@ final class LiveActivityManager: ObservableObject {
             if let g = origin?.gate, !g.isEmpty { parts.append("Gate \(g)") }
             if !parts.isEmpty { return parts.joined(separator: " · ") }
             if let saved = fallbackContext?.originTerminalGate, !saved.isEmpty { return saved }
-            return "T— · Gate —"
+            return ""
         }()
 
         let destGateBelt: String = {
             var parts: [String] = []
             if let t = dest?.terminal, !t.isEmpty { parts.append("T\(t)") }
-            if let g = dest?.gate, !g.isEmpty { parts.append("G\(g)") }
+            if let g = dest?.gate, !g.isEmpty { parts.append("Gate \(g)") }
             if let b = dest?.baggage, !b.isEmpty { parts.append("Belt \(b)") }
             if !parts.isEmpty { return parts.joined(separator: " · ") }
             if let saved = fallbackContext?.destinationGateBelt, !saved.isEmpty { return saved }
-            return "Belt —"
+            return ""
         }()
 
         let effectiveOrigin = origin ?? fallbackEndpoint(

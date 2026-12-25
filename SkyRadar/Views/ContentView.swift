@@ -4,6 +4,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var settings: AppSettingsStore
     @StateObject private var liveActivity: LiveActivityManager
+    @StateObject private var notifications: FlightNotificationManager
     @StateObject private var vm: RadarViewModel
 
     @State private var showFilters: Bool = false
@@ -13,9 +14,11 @@ struct ContentView: View {
     init() {
         let s = AppSettingsStore()
         let la = LiveActivityManager()
+        let notif = FlightNotificationManager()
         _settings = StateObject(wrappedValue: s)
         _liveActivity = StateObject(wrappedValue: la)
-        _vm = StateObject(wrappedValue: RadarViewModel(settings: s, liveActivity: la))
+        _notifications = StateObject(wrappedValue: notif)
+        _vm = StateObject(wrappedValue: RadarViewModel(settings: s, liveActivity: la, notifications: notif))
     }
 
     var body: some View {
@@ -106,6 +109,90 @@ struct ContentView: View {
                             }
                         }
                     }
+
+                    // Pinned Airports & Watchlist Flights Quick-Access Bar (1-Tap Direct Access)
+                    let pinnedAirports = settings.pinnedAirportIatas.compactMap { code in
+                        MajorAirportPin.catalog.first(where: { $0.iata == code })
+                    }
+                    if !pinnedAirports.isEmpty || !vm.favorites.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(pinnedAirports) { ap in
+                                    Button {
+                                        vm.flyToHub(ap)
+                                        vm.selectedAirport = ap
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "pin.fill")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundColor(FR24Theme.brandBlue)
+                                            Text("\(AirportLookup.cityName(for: ap.iata, fallback: ap.city)) (\(ap.iata))")
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .foregroundColor(FR24Theme.textPrimary)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(Color.white.opacity(0.96))
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(FR24Theme.divider, lineWidth: 1))
+                                        .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1.5)
+                                    }
+                                }
+
+                                ForEach(vm.favorites.prefix(4)) { fav in
+                                    Button {
+                                        if let live = vm.aircraftList.first(where: { $0.hex == fav.hex }) {
+                                            vm.selectAircraft(live, flyTo: true)
+                                        } else {
+                                            Task {
+                                                if let fetched = await AviationAPIService.shared.fetchAircraftByHex(fav.hex) {
+                                                    vm.selectAircraft(fetched, flyTo: true)
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "airplane")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                                .foregroundColor(FR24Theme.amberText)
+                                            Text(fav.callsign)
+                                                .font(.system(size: 10.5, weight: .heavy, design: .monospaced))
+                                                .foregroundColor(FR24Theme.textPrimary)
+                                            if let o = fav.originIata, let d = fav.destIata, !o.isEmpty, !d.isEmpty {
+                                                Text("\(o)→\(d)")
+                                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                                    .foregroundColor(FR24Theme.brandBlue)
+                                            }
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(Color.white.opacity(0.96))
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(FR24Theme.yellow.opacity(0.6), lineWidth: 1))
+                                        .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1.5)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let notifMsg = notifications.lastStatusMessage {
+                        HStack(spacing: 5) {
+                            Image(systemName: "bell.badge.fill")
+                                .font(.system(size: 10))
+                            Text(notifMsg)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: 0x0D9488))
+                        .clipShape(Capsule())
+                        .transition(.opacity)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
@@ -147,9 +234,11 @@ struct ContentView: View {
                         units: units,
                         isPinnedLive: liveActivity.isPinned(ac.hex),
                         isFavorite: vm.isSelectedFavorite,
+                        isAlertEnabled: notifications.hasAlert(for: ac.hex),
                         followSelected: vm.followSelected,
                         onTogglePinLive: { vm.toggleLiveActivityForSelected() },
                         onToggleFavorite: { vm.toggleFavoriteForSelected() },
+                        onToggleAlerts: { vm.toggleAlertsForSelected() },
                         onToggleFollow: { vm.followSelected.toggle() },
                         onClose: { vm.selectAircraft(nil) }
                     )
@@ -188,6 +277,8 @@ struct ContentView: View {
             AirportBoardSheetView(
                 airport: ap,
                 units: settings.snapshot,
+                isAirportPinned: settings.isAirportPinned(ap.iata),
+                onTogglePinAirport: { settings.togglePinnedAirport(ap.iata) },
                 onSelectBoardFlight: { row in vm.selectFromAirportBoard(row) },
                 onSelectGroundAircraft: { gnd in vm.selectGroundAircraft(gnd) },
                 onClose: { vm.selectedAirport = nil }

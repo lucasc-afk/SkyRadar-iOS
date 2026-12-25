@@ -8,10 +8,12 @@ struct FlightBottomSheetView: View {
     let units: UnitSettingsSnapshot
     let isPinnedLive: Bool
     let isFavorite: Bool
+    let isAlertEnabled: Bool
     let followSelected: Bool
 
     let onTogglePinLive: () -> Void
     let onToggleFavorite: () -> Void
+    let onToggleAlerts: () -> Void
     let onToggleFollow: () -> Void
     let onClose: () -> Void
 
@@ -159,25 +161,48 @@ struct FlightBottomSheetView: View {
                     // 2. Primary Live Telemetry Strip (Altitude / Speed / V/S / Heading)
                     quickTelemetryStrip
 
-                    // 3. Prominent Live Activity Button
-                    Button(action: onTogglePinLive) {
-                        HStack(spacing: 6) {
-                            Image(systemName: isPinnedLive ? "pin.slash.fill" : "pin.fill")
-                                .font(.system(size: 13, weight: .bold))
-                            Text(isPinnedLive ? "已啟動 Live Activity（點擊停止追蹤）" : "釘選到鎖定畫面 / 動態島 Live Activity")
-                                .font(.system(size: 12.5, weight: .heavy))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                    // 3. Prominent Live Activity + Local Notification Alert Row
+                    HStack(spacing: 8) {
+                        Button(action: onTogglePinLive) {
+                            HStack(spacing: 5) {
+                                Image(systemName: isPinnedLive ? "pin.slash.fill" : "pin.fill")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                Text(isPinnedLive ? "Live 追蹤中" : "釘選 Live Activity")
+                                    .font(.system(size: 12, weight: .heavy))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10.5)
+                            .background(isPinnedLive ? FR24Theme.green : FR24Theme.brandBlue)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .shadow(color: (isPinnedLive ? FR24Theme.green : FR24Theme.brandBlue).opacity(0.22), radius: 4, y: 2)
                         }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(isPinnedLive ? FR24Theme.green : FR24Theme.brandBlue)
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        .shadow(color: (isPinnedLive ? FR24Theme.green : FR24Theme.brandBlue).opacity(0.24), radius: 5, y: 2)
+
+                        Button(action: onToggleAlerts) {
+                            HStack(spacing: 5) {
+                                Image(systemName: isAlertEnabled ? "bell.badge.fill" : "bell")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                Text(isAlertEnabled ? "已設提醒" : "本機提醒")
+                                    .font(.system(size: 12, weight: .heavy))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            .foregroundColor(isAlertEnabled ? .white : FR24Theme.brandBlue)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 10.5)
+                            .background(isAlertEnabled ? Color(hex: 0x0D9488) : FR24Theme.skyBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
                     }
 
                     if expanded {
+                        // 3b. Incoming Plane Card (especially valuable for not-yet-departed / turnaround flights)
+                        if let incoming = details?.incomingFlight {
+                            incomingPlaneCard(incoming)
+                        }
+
                         // 4. Aircraft Type & Registration Profile
                         airframeProfileCard
 
@@ -465,51 +490,84 @@ struct FlightBottomSheetView: View {
                     }
                 }
 
-                // Terminal / Gate / Baggage Chips
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("出發航廈 / 登機門")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundColor(FR24Theme.textSecondary)
-                        HStack(spacing: 4) {
-                            badgePill("T \(origin?.terminal ?? "—")", bg: FR24Theme.skyBg, fg: FR24Theme.brandBlue)
-                            badgePill("Gate \(origin?.gate ?? "—")", bg: .white, fg: FR24Theme.textPrimary, border: true)
+                // Terminal / Gate / Baggage Chips (only shown when real data exists — hidden cleanly if empty)
+                let hasOrigGate = !(origin?.terminal ?? "").isEmpty || !(origin?.gate ?? "").isEmpty
+                let hasDestGate = !(dest?.terminal ?? "").isEmpty || !(dest?.gate ?? "").isEmpty || !(dest?.baggage ?? "").isEmpty
+                if hasOrigGate || hasDestGate {
+                    HStack(spacing: 8) {
+                        if hasOrigGate {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("出發航廈 / 登機門")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(FR24Theme.textSecondary)
+                                HStack(spacing: 4) {
+                                    if let t = origin?.terminal, !t.isEmpty {
+                                        badgePill("T\(t)", bg: FR24Theme.skyBg, fg: FR24Theme.brandBlue)
+                                    }
+                                    if let g = origin?.gate, !g.isEmpty {
+                                        badgePill("Gate \(g)", bg: .white, fg: FR24Theme.textPrimary, border: true)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(FR24Theme.background)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(FR24Theme.background)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("抵達航廈 / 門 / 轉盤")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundColor(FR24Theme.textSecondary)
-                        HStack(spacing: 4) {
-                            badgePill("T \(dest?.terminal ?? "—")", bg: FR24Theme.skyBg, fg: FR24Theme.brandBlue)
-                            badgePill("G \(dest?.gate ?? "—")", bg: .white, fg: FR24Theme.textPrimary, border: true)
-                            badgePill("B \(dest?.baggage ?? "—")", bg: FR24Theme.greenBg, fg: FR24Theme.green)
+                        if hasDestGate {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("抵達航廈 / 門 / 轉盤")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(FR24Theme.textSecondary)
+                                HStack(spacing: 4) {
+                                    if let t = dest?.terminal, !t.isEmpty {
+                                        badgePill("T\(t)", bg: FR24Theme.skyBg, fg: FR24Theme.brandBlue)
+                                    }
+                                    if let g = dest?.gate, !g.isEmpty {
+                                        badgePill("Gate \(g)", bg: .white, fg: FR24Theme.textPrimary, border: true)
+                                    }
+                                    if let b = dest?.baggage, !b.isEmpty {
+                                        badgePill("Belt \(b)", bg: FR24Theme.greenBg, fg: FR24Theme.green)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(FR24Theme.background)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(FR24Theme.background)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
 
-                // Scheduled / Actual / Estimated Times
+                // Scheduled vs. Actual / Estimated Times with Automatic On Time / Delayed +XXm / Early XXm Badge
+                let depPunct = UnitFormatter.punctuality(
+                    scheduled: details?.times?.depScheduled,
+                    actualOrEstimated: details?.times?.depActual ?? details?.times?.depEstimated
+                )
+                let arrPunct = UnitFormatter.punctuality(
+                    scheduled: details?.times?.arrScheduled,
+                    actualOrEstimated: details?.times?.arrActual ?? details?.times?.arrEstimated
+                )
+
                 HStack(spacing: 8) {
-                    VStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let p = depPunct {
+                            punctualityPill(p)
+                        }
                         timeRow("表定起飛", UnitFormatter.formatTime(details?.times?.depScheduled, units: units, timezoneId: origin?.timezone), color: FR24Theme.textPrimary)
-                        timeRow("實際起飛", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: origin?.timezone), color: FR24Theme.brandBlue)
+                        timeRow("實際/預計", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: origin?.timezone), color: depPunct?.tone == "red" ? FR24Theme.red : FR24Theme.brandBlue)
                     }
                     .padding(8)
                     .background(FR24Theme.background)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                    VStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let p = arrPunct {
+                            punctualityPill(p)
+                        }
                         timeRow("表定抵達", UnitFormatter.formatTime(details?.times?.arrScheduled, units: units, timezoneId: dest?.timezone), color: FR24Theme.textPrimary)
-                        timeRow("預計抵達", UnitFormatter.formatTime(details?.times?.arrActual ?? details?.times?.arrEstimated, units: units, timezoneId: dest?.timezone), color: FR24Theme.green)
+                        timeRow("預計/實際", UnitFormatter.formatTime(details?.times?.arrActual ?? details?.times?.arrEstimated, units: units, timezoneId: dest?.timezone), color: arrPunct?.tone == "red" ? FR24Theme.red : FR24Theme.green)
                     }
                     .padding(8)
                     .background(FR24Theme.background)
@@ -703,6 +761,85 @@ struct FlightBottomSheetView: View {
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 15))
         .overlay(RoundedRectangle(cornerRadius: 15).stroke(FR24Theme.divider, lineWidth: 1))
+    }
+
+    // MARK: - Incoming Plane Card (Previous Leg of This Airframe)
+
+    private func incomingPlaneCard(_ inc: IncomingFlightInfo) -> some View {
+        let punct = UnitFormatter.punctuality(scheduled: inc.scheduledArrival, actualOrEstimated: inc.estimatedArrival)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundColor(FR24Theme.brandBlue)
+                Text("前序航班追蹤 (Incoming Plane)")
+                    .font(.system(size: 11.5, weight: .heavy))
+                    .foregroundColor(FR24Theme.textPrimary)
+                Spacer()
+                if let reg = inc.registration, !reg.isEmpty {
+                    Text(reg)
+                        .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                        .foregroundColor(FR24Theme.brandBlue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(FR24Theme.skyBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+            }
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(inc.ident)
+                            .font(.system(size: 12.5, weight: .black, design: .monospaced))
+                            .foregroundColor(FR24Theme.textPrimary)
+                        Text("\(inc.originCity) (\(inc.originIata)) → \(inc.destCity) (\(inc.destIata))")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(FR24Theme.brandBlue)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("狀態：\(inc.status)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(FR24Theme.textSecondary)
+                        if let arr = inc.estimatedArrival ?? inc.scheduledArrival {
+                            Text("· 預計抵達 \(UnitFormatter.formatTime(arr, units: units, timezoneId: origin?.timezone))")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(FR24Theme.textPrimary)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if let p = punct {
+                    punctualityPill(p)
+                }
+            }
+
+            if let p = punct, p.diffMinutes >= 15 {
+                Text("⚠ 前序來機延誤 +\(p.diffMinutes) 分鐘，可能連帶影響後續航班起飛時間。")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(FR24Theme.red)
+            }
+        }
+        .padding(11)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(FR24Theme.brandBlue.opacity(0.28), lineWidth: 1))
+    }
+
+    private func punctualityPill(_ p: UnitFormatter.PunctualityInfo) -> some View {
+        let fg: Color = p.tone == "red" ? FR24Theme.red : (p.tone == "blue" ? FR24Theme.brandBlue : FR24Theme.green)
+        let bg: Color = p.tone == "red" ? FR24Theme.redBg : (p.tone == "blue" ? FR24Theme.skyBg : FR24Theme.greenBg)
+        return Text(p.label)
+            .font(.system(size: 9, weight: .heavy, design: .monospaced))
+            .foregroundColor(fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(bg)
+            .clipShape(Capsule())
+            .lineLimit(1)
     }
 
     // MARK: - Helpers

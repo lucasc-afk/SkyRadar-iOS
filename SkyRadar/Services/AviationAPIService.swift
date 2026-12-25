@@ -485,6 +485,68 @@ actor AviationAPIService {
         let airlineName = fa?.airlineName ?? hexdbAc?.registeredOwners ?? adsbdbAc?.owner
         let iataCallsign = fa?.callsignIata ?? GeoUtils.callsignToIataFlight(cleanCs)
 
+        // Incoming Plane (Previous Leg of This Airframe)
+        var incomingFlight: IncomingFlightInfo? = nil
+        let curOriginIata = (origin?.iata ?? fr24Origin ?? "").uppercased()
+        let curDepRef = fa?.times?.depActual ?? fa?.times?.depEstimated ?? fa?.times?.depScheduled ?? Date()
+
+        func findIncoming(in legs: [RecentFlightItem], reg: String?) -> IncomingFlightInfo? {
+            guard !curOriginIata.isEmpty else { return nil }
+            let curIdents = Set([cleanCs, iataCallsign ?? ""].filter { !$0.isEmpty })
+            // Look for the most recent leg arriving into this flight's departure airport
+            let match = legs.first { leg in
+                let legDest = leg.destIata.uppercased()
+                guard legDest == curOriginIata else { return false }
+                if curIdents.contains(leg.ident.uppercased()) { return false }
+                if let legArr = leg.arrActual ?? leg.arrScheduled {
+                    // Must arrive before (or within 2h of) this flight's departure, and within 18h window
+                    let diff = curDepRef.timeIntervalSince(legArr)
+                    return diff >= -7200 && diff <= 18 * 3600
+                }
+                return true
+            }
+            guard let leg = match else { return nil }
+            return IncomingFlightInfo(
+                ident: leg.ident,
+                originIata: leg.originIata,
+                originCity: AirportLookup.cityName(for: leg.originIata, fallback: leg.originCity),
+                destIata: leg.destIata,
+                destCity: AirportLookup.cityName(for: leg.destIata, fallback: leg.destCity),
+                status: leg.status,
+                scheduledArrival: leg.arrScheduled,
+                estimatedArrival: leg.arrActual,
+                registration: reg
+            )
+        }
+
+        incomingFlight = findIncoming(in: fa?.recentFlights ?? [], reg: effectiveReg)
+        if incomingFlight == nil,
+           let reg = effectiveReg?.trimmingCharacters(in: .whitespaces).uppercased(),
+           reg.count >= 4,
+           reg != cleanCs,
+           !curOriginIata.isEmpty {
+            if let tailFa = await fetchFlightAwareFlight(ident: reg) {
+                if let tailDest = tailFa.destination?.iata.uppercased(),
+                   tailDest == curOriginIata,
+                   (tailFa.callsignIata ?? "").uppercased() != (iataCallsign ?? "").uppercased() {
+                    let origIata = tailFa.origin?.iata.uppercased() ?? "---"
+                    incomingFlight = IncomingFlightInfo(
+                        ident: tailFa.callsignIata ?? reg,
+                        originIata: origIata,
+                        originCity: AirportLookup.cityName(for: origIata, fallback: tailFa.origin?.city),
+                        destIata: tailDest,
+                        destCity: AirportLookup.cityName(for: tailDest, fallback: tailFa.destination?.city),
+                        status: tailFa.flightStatus ?? "En Route",
+                        scheduledArrival: tailFa.times?.arrScheduled,
+                        estimatedArrival: tailFa.times?.arrActual ?? tailFa.times?.arrEstimated,
+                        registration: reg
+                    )
+                } else {
+                    incomingFlight = findIncoming(in: tailFa.recentFlights, reg: reg)
+                }
+            }
+        }
+
         let route: FlightRouteInfo? = (origin != nil || destination != nil)
             ? FlightRouteInfo(
                 callsignIcao: cleanCs,
@@ -508,6 +570,7 @@ actor AviationAPIService {
             times: fa?.times,
             track: fa?.track ?? [],
             recentFlights: fa?.recentFlights ?? [],
+            incomingFlight: incomingFlight,
             photos: photos,
             airframe: AirframeProfile(
                 hex: cleanHex,
@@ -1271,8 +1334,12 @@ actor AviationAPIService {
             let otherCity = AirportLookup.cityName(for: otherIata, fallback: otherAp?["name"] as? String)
 
             let schedTime = ownMov?["scheduledTime"] as? [String: Any]
-            let utcStr = schedTime?["utc"] as? String ?? ""
-            let eventDate = utcFmt.date(from: utcStr)
+            let revTime = (ownMov?["revisedTime"] as? [String: Any]) ?? (ownMov?["runwayTime"] as? [String: Any])
+            let schedUtcStr = schedTime?["utc"] as? String ?? ""
+            let revUtcStr = revTime?["utc"] as? String ?? ""
+            let schedDate = utcFmt.date(from: schedUtcStr)
+            let estDate = utcFmt.date(from: revUtcStr)
+            let eventDate = estDate ?? schedDate
             let displayTime = eventDate.map { hhmmFmt.string(from: $0) } ?? "—"
 
             let rawStatus = (item["status"] as? String ?? "Scheduled")
@@ -1292,6 +1359,8 @@ actor AviationAPIService {
                 otherIata: otherIata,
                 otherCity: otherCity,
                 eventDate: eventDate,
+                scheduledDate: schedDate,
+                estimatedOrActualDate: estDate,
                 displayTime: displayTime,
                 status: rawStatus,
                 statusColor: statusColor,

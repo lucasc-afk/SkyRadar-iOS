@@ -3,6 +3,8 @@ import SwiftUI
 struct AirportBoardSheetView: View {
     let airport: MajorAirportPin
     let units: UnitSettingsSnapshot
+    let isAirportPinned: Bool
+    let onTogglePinAirport: () -> Void
     let onSelectBoardFlight: (AirportBoardFlight) -> Void
     let onSelectGroundAircraft: (AirportOnGroundAircraft) -> Void
     let onClose: () -> Void
@@ -95,6 +97,14 @@ struct AirportBoardSheetView: View {
                     Spacer(minLength: 4)
 
                     HStack(spacing: 6) {
+                        Button(action: onTogglePinAirport) {
+                            Image(systemName: isAirportPinned ? "pin.fill" : "pin")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(isAirportPinned ? .white : FR24Theme.brandBlue)
+                                .frame(width: 30, height: 30)
+                                .background(isAirportPinned ? FR24Theme.brandBlue : FR24Theme.skyBg)
+                                .clipShape(Circle())
+                        }
                         Button {
                             Task { await refreshActiveTab() }
                         } label: {
@@ -855,23 +865,50 @@ struct AirportBoardSheetView: View {
             } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.eventDate.map { UnitFormatter.formatTime($0, units: units, timezoneId: airport.timezone) } ?? row.displayTime)
-                            .font(.system(size: 13, weight: .black, design: .monospaced))
-                            .foregroundColor(FR24Theme.textPrimary)
+                        let sched = row.scheduledDate
+                        let est = row.estimatedOrActualDate
+                        let punct = UnitFormatter.punctuality(scheduled: sched, actualOrEstimated: est)
+
+                        if let s = sched, let e = est, abs(e.timeIntervalSince(s)) >= 300 {
+                            HStack(spacing: 3) {
+                                Text(UnitFormatter.formatTime(s, units: units, timezoneId: airport.timezone))
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .strikethrough()
+                                    .foregroundColor(FR24Theme.textSecondary)
+                                Text(UnitFormatter.formatTime(e, units: units, timezoneId: airport.timezone))
+                                    .font(.system(size: 12.5, weight: .black, design: .monospaced))
+                                    .foregroundColor(punct?.tone == "red" ? FR24Theme.red : FR24Theme.green)
+                            }
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(row.statusColor == "red" ? FR24Theme.red : (row.statusColor == "green" ? FR24Theme.green : Color(hex: 0xF59E0B)))
-                                .frame(width: 6.5, height: 6.5)
-                            Text(row.status)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundColor(FR24Theme.textSecondary)
+                            .minimumScaleFactor(0.7)
+                        } else {
+                            Text(row.eventDate.map { UnitFormatter.formatTime($0, units: units, timezoneId: airport.timezone) } ?? row.displayTime)
+                                .font(.system(size: 13, weight: .black, design: .monospaced))
+                                .foregroundColor(FR24Theme.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
+
+                        if let p = punct {
+                            Text(p.label)
+                                .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                .foregroundColor(p.tone == "red" ? FR24Theme.red : (p.tone == "blue" ? FR24Theme.brandBlue : FR24Theme.green))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        } else {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(row.statusColor == "red" ? FR24Theme.red : (row.statusColor == "green" ? FR24Theme.green : Color(hex: 0xF59E0B)))
+                                    .frame(width: 6.5, height: 6.5)
+                                Text(row.status)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(FR24Theme.textSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
                     }
-                    .frame(width: 58, alignment: .leading)
+                    .frame(width: 62, alignment: .leading)
 
                     AirlineLogoView(iata: row.airlineIata, fallback: row.airlineName)
 
@@ -1334,18 +1371,37 @@ private struct FlightRowAccordionDetailView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(FR24Theme.divider, lineWidth: 1))
                 }
 
+                let depPunct = UnitFormatter.punctuality(
+                    scheduled: details?.times?.depScheduled,
+                    actualOrEstimated: details?.times?.depActual ?? details?.times?.depEstimated
+                )
+                let arrPunct = UnitFormatter.punctuality(
+                    scheduled: details?.times?.arrScheduled,
+                    actualOrEstimated: details?.times?.arrActual ?? details?.times?.arrEstimated
+                )
+                let activePunct = isDeparture ? depPunct : arrPunct
+
                 HStack(spacing: 6) {
                     timeCol("SCHEDULED DEP", UnitFormatter.formatTime(details?.times?.depScheduled, units: units, timezoneId: details?.route?.origin?.timezone), FR24Theme.textPrimary)
-                    timeCol("ACTUAL DEP", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: details?.route?.origin?.timezone), FR24Theme.green)
-                    timeCol("SCHEDULED ARR", UnitFormatter.formatTime(details?.times?.arrScheduled, units: units, timezoneId: details?.route?.destination?.timezone), FR24Theme.textPrimary)
+                    timeCol("ACTUAL / EST DEP", UnitFormatter.formatTime(details?.times?.depActual ?? details?.times?.depEstimated, units: units, timezoneId: details?.route?.origin?.timezone), depPunct?.tone == "red" ? FR24Theme.red : FR24Theme.green)
+                    timeCol("EST / SCHED ARR", UnitFormatter.formatTime(details?.times?.arrEstimated ?? details?.times?.arrScheduled, units: units, timezoneId: details?.route?.destination?.timezone), arrPunct?.tone == "red" ? FR24Theme.red : FR24Theme.textPrimary)
                 }
 
-                HStack {
+                HStack(spacing: 6) {
                     Text("STATUS")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(FR24Theme.textSecondary)
                     Spacer()
-                    Text("\(details?.flightStatus ?? row.status)\(details?.times?.arrEstimated != nil ? " · Est. \(UnitFormatter.formatTime(details?.times?.arrEstimated, units: units, timezoneId: details?.route?.destination?.timezone))" : "")")
+                    if let p = activePunct {
+                        Text(p.label)
+                            .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
+                            .foregroundColor(p.tone == "red" ? FR24Theme.red : (p.tone == "blue" ? FR24Theme.brandBlue : FR24Theme.green))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(p.tone == "red" ? FR24Theme.redBg : (p.tone == "blue" ? FR24Theme.skyBg : FR24Theme.greenBg))
+                            .clipShape(Capsule())
+                    }
+                    Text(details?.flightStatus ?? row.status)
                         .font(.system(size: 11.5, weight: .heavy))
                         .foregroundColor(FR24Theme.textPrimary)
                         .lineLimit(1)
@@ -1356,6 +1412,37 @@ private struct FlightRowAccordionDetailView: View {
                 .background(FR24Theme.background)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(FR24Theme.divider, lineWidth: 1))
+
+                // Incoming Plane (Previous Leg of This Airframe)
+                if let inc = details?.incomingFlight {
+                    let incPunct = UnitFormatter.punctuality(scheduled: inc.scheduledArrival, actualOrEstimated: inc.estimatedArrival)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(FR24Theme.brandBlue)
+                            Text("前序航班 (Incoming Plane)")
+                                .font(.system(size: 10, weight: .heavy))
+                                .foregroundColor(FR24Theme.textPrimary)
+                            Spacer()
+                            if let p = incPunct {
+                                Text(p.label)
+                                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(p.tone == "red" ? FR24Theme.red : FR24Theme.green)
+                            }
+                        }
+                        Text("\(inc.ident) · \(inc.originCity) (\(inc.originIata)) → \(inc.destCity) (\(inc.destIata)) · \(inc.status)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(FR24Theme.brandBlue)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(FR24Theme.skyBg.opacity(0.45))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(FR24Theme.brandBlue.opacity(0.25), lineWidth: 1))
+                }
 
                 let reg = details?.airframe.registration ?? row.registration ?? "—"
                 let acType = details?.aircraftType ?? row.aircraftType
@@ -1387,18 +1474,30 @@ private struct FlightRowAccordionDetailView: View {
                         metaCell(isDeparture ? "DEP RUNWAY" : "ARR RUNWAY", (isDeparture ? details?.depRunway : details?.arrRunway) ?? "—", mono: true)
                     }
 
-                    Divider()
+                    let gateItems: [String] = {
+                        var arr: [String] = []
+                        if isDeparture {
+                            if let t = orig?.terminal, !t.isEmpty { arr.append("T\(t)") }
+                            if let g = orig?.gate, !g.isEmpty { arr.append("Gate \(g)") }
+                        } else {
+                            if let t = dest?.terminal, !t.isEmpty { arr.append("T\(t)") }
+                            if let g = dest?.gate, !g.isEmpty { arr.append("Gate \(g)") }
+                            if let b = dest?.baggage, !b.isEmpty { arr.append("Belt \(b)") }
+                        }
+                        return arr
+                    }()
 
-                    HStack {
-                        Text("航廈 / 登機門 / 轉盤")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(FR24Theme.textSecondary)
-                        Spacer()
-                        Text(isDeparture
-                             ? "T \(orig?.terminal ?? "—") · Gate \(orig?.gate ?? "—")"
-                             : "T \(dest?.terminal ?? "—") · Gate \(dest?.gate ?? "—") · Belt \(dest?.baggage ?? "—")")
-                            .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                            .foregroundColor(FR24Theme.textPrimary)
+                    if !gateItems.isEmpty {
+                        Divider()
+                        HStack {
+                            Text(isDeparture ? "出發航廈 / 登機門" : "抵達航廈 / 門 / 轉盤")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(FR24Theme.textSecondary)
+                            Spacer()
+                            Text(gateItems.joined(separator: " · "))
+                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                .foregroundColor(FR24Theme.brandBlue)
+                        }
                     }
                 }
                 .padding(10)

@@ -241,6 +241,18 @@ struct UpperWeatherFallback: Hashable {
     let source: String
 }
 
+struct IncomingFlightInfo: Hashable {
+    let ident: String
+    let originIata: String
+    let originCity: String
+    let destIata: String
+    let destCity: String
+    let status: String
+    let scheduledArrival: Date?
+    let estimatedArrival: Date?
+    let registration: String?
+}
+
 struct FlightDetails {
     let callsign: String
     let callsignIata: String?
@@ -254,6 +266,7 @@ struct FlightDetails {
     let times: FlightTimes?
     let track: [HistoricalTrackPoint]
     let recentFlights: [RecentFlightItem]
+    let incomingFlight: IncomingFlightInfo?
     let photos: [AircraftPhoto]
     let airframe: AirframeProfile
     let weatherFallback: UpperWeatherFallback?

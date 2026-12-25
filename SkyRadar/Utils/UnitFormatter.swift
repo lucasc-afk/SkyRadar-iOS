@@ -111,4 +111,23 @@ enum UnitFormatter {
         if hrs == 0 { return "\(mins)m" }
         return "\(hrs)h \(mins)m"
     }
+
+    struct PunctualityInfo: Hashable {
+        let label: String   // "On Time", "Delayed +18m", "Early 7m"
+        let tone: String    // "green", "red", "blue"
+        let diffMinutes: Int
+    }
+
+    /// Computes On Time / Delayed +XXm / Early XXm from scheduled vs. actual/estimated Date.
+    static func punctuality(scheduled: Date?, actualOrEstimated: Date?) -> PunctualityInfo? {
+        guard let sched = scheduled, let actual = actualOrEstimated else { return nil }
+        let diffMin = Int((actual.timeIntervalSince(sched) / 60.0).rounded())
+        if diffMin >= 10 {
+            return PunctualityInfo(label: "Delayed +\(diffMin)m", tone: "red", diffMinutes: diffMin)
+        } else if diffMin <= -5 {
+            return PunctualityInfo(label: "Early \(-diffMin)m", tone: "blue", diffMinutes: diffMin)
+        } else {
+            return PunctualityInfo(label: "On Time", tone: "green", diffMinutes: diffMin)
+        }
+    }
 }
